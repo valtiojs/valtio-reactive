@@ -25,7 +25,7 @@ npm install valtio valtio-reactive
 
 ## API
 
-### `effect(fn, cleanup?): Dispose
+### `effect(fn, cleanup?): Dispose`
 
 This runs the first function (`fn`) immediately and re-runs it whenever any of the properties that are accessed in that function change. Only the properties are actually read during execution are tracked — changes to unread properties won't trigger re-runs. It returns a `dispose` function that will run the cleanup function when called.
 

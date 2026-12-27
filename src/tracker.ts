@@ -44,6 +44,9 @@ const recordPresence = (target: object, key: Key) => {
   }
 };
 
+const getStoredValue = (target: object, key: Key): unknown =>
+  Reflect.getOwnPropertyDescriptor(target, key)?.value;
+
 export const discardReads = (proxyObject: object) => {
   currentReads?.delete(proxyObject);
 };
@@ -85,11 +88,14 @@ export const trackReads: Enhancer = (blocks) => {
     set(target, key, value, receiver) {
       const values = getValues(target);
       const wasRead = values?.has(key);
+      // A getter or another enhancer can return an object that isn't stored here.
+      const readStored =
+        wasRead && values!.get(key) === getStoredValue(target, key);
       const result = handler.set(target, key, value, receiver);
-      if (wasRead) {
+      if (readStored) {
         // Nothing re-runs the effect to read the object that it wrote.
-        values!.set(key, Reflect.getOwnPropertyDescriptor(target, key)?.value);
-      } else {
+        values!.set(key, getStoredValue(target, key));
+      } else if (!wasRead) {
         // JavaScript reads the descriptor of the key that it writes.
         values?.delete(key);
       }

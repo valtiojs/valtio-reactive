@@ -149,6 +149,25 @@ describe('what an effect tracks', () => {
     expect(state.todos).toHaveLength(1);
   });
 
+  it('should track an object that a getter returned, after writing the property', () => {
+    let selected = proxy({ count: 0 });
+    const state = proxy({
+      get selected() {
+        return selected;
+      },
+      set selected(value) {
+        selected = value;
+      },
+    });
+    const { results } = collect(() => {
+      const current = state.selected;
+      state.selected = current;
+      return snapshot(current).count;
+    });
+    selected.count++;
+    expect(results).toEqual([0, 1]);
+  });
+
   it('should track a proxyMap and a proxySet that it created', () => {
     const state = proxy<{ map?: Map<string, number>; set?: Set<string> }>({});
     const { results } = collect(() => {

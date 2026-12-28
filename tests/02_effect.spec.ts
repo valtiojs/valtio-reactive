@@ -39,6 +39,13 @@ describe('what an effect tracks', () => {
     expect(hasB.results).toEqual([false, true, false]);
   });
 
+  it('should not track what is in an object if it reads only its presence', () => {
+    const state = proxy({ user: { name: 'Ann' } });
+    const { results } = collect(() => 'user' in state);
+    state.user.name = 'Bob';
+    expect(results).toEqual([true]);
+  });
+
   it('should track Object.hasOwn and reads through an inheriting object', () => {
     const state = proxy<Record<string, number>>({ a: 1 });
     const child = Object.create(state) as typeof state;
@@ -59,6 +66,13 @@ describe('what an effect tracks', () => {
     const { results } = collect(() => Reflect.ownKeys(state).join());
     delete state.a;
     expect(results).toEqual(['a,b', 'b']);
+  });
+
+  it('should not track as a whole a sealed object whose keys it read', () => {
+    const state = proxy({ form: Object.seal({ name: 'Ann' }) });
+    const { results } = collect(() => Object.keys(state.form).join());
+    state.form.name = 'Bob';
+    expect(results).toEqual(['name']);
   });
 
   it('should track a property whose getter threw', () => {
@@ -204,6 +218,53 @@ describe('what an effect tracks', () => {
     expect(state.todos).toHaveLength(1);
     state.todos.push({ done: true });
     expect(state.todos).toHaveLength(1);
+  });
+
+  it.each<[string, (items: { done: boolean }[]) => void]>([
+    ['delete', (items) => void delete items[0]],
+    ['a shorter length', (items) => void (items.length = 0)],
+    ['shift', (items) => void items.shift()],
+  ])('should track an object that it wrote after %s', (_, remove) => {
+    const state = proxy({ items: [{ done: true }] });
+    const { results } = collect(() => {
+      const { done } = state.items[0]!;
+      if (done) {
+        remove(state.items);
+        state.items[0] = { done: false };
+      }
+      return done;
+    });
+    state.items[0]!.done = true;
+    expect(results).toEqual([true, true]);
+  });
+
+  it('should track an object that an effect created in it wrote', () => {
+    const state = proxy({ user: { name: ' Ann ' } });
+    const { results } = collect(() => {
+      const { name } = state.user;
+      effect(() => {
+        if (state.user.name !== state.user.name.trim()) {
+          state.user = { name: state.user.name.trim() };
+        }
+      });
+      return name;
+    });
+    state.user.name = 'Bob';
+    expect(results).toEqual([' Ann ', 'Bob']);
+  });
+
+  it('should not track an object that it moved elsewhere', () => {
+    const state = proxy({
+      waiting: [{ progress: 0 }, { progress: 0 }],
+      running: [] as { progress: number }[],
+    });
+    effect(() => {
+      if (state.waiting.length) {
+        state.running.push(state.waiting.shift()!);
+      }
+    });
+    state.running[0]!.progress = 1;
+    expect(state.running).toHaveLength(1);
   });
 
   it('should track an object that a getter returned, after writing the property', () => {
@@ -372,22 +433,35 @@ describe('unstable_trackReads', () => {
     expect(results).toEqual([0, 1]);
   });
 
-  it('should use a handler that inherits its traps', () => {
-    const defineProperty = vi.fn(Reflect.defineProperty);
-    const inheritTraps: Enhancer = (blocks) => ({
+  it('should use a handler that is a class instance', () => {
+    const defined: (string | symbol)[] = [];
+    class Handler implements ProxyHandler<object> {
+      #handler: ProxyHandler<object>;
+      #defined = defined;
+      constructor(handler: ProxyHandler<object>) {
+        this.#handler = handler;
+      }
+      set(target: object, key: string, value: unknown, receiver: unknown) {
+        return this.#handler.set!(target, key, value, receiver);
+      }
+      defineProperty(target: object, key: string, desc: PropertyDescriptor) {
+        this.#defined.push(key);
+        return Reflect.defineProperty(target, key, desc);
+      }
+    }
+    const useClass: Enhancer = (blocks) => ({
       ...blocks,
-      handler: Object.create({ ...blocks.handler, defineProperty }),
+      handler: new Handler(blocks.handler),
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, inheritTraps] },
+      { unstable_enhancers: [trackReads, useClass] },
     );
     const { results } = collect(() => state.count);
-    defineProperty.mockClear();
     state.count++;
     expect(results).toEqual([0, 1]);
     expect(snapshot(state)).toEqual({ count: 1 });
-    expect(defineProperty).toHaveBeenCalledTimes(1);
+    expect(defined).toEqual(['count', 'count']);
   });
 
   it('should not track what the enhancer reads after a write', () => {
@@ -412,6 +486,23 @@ describe('unstable_trackReads', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it('should track a snapshot if the enhancer reads the object for it', () => {
+    const readFirst: Enhancer = (blocks) => ({
+      ...blocks,
+      createSnapshot: (buildingBlocks, proxyState, version) => {
+        Reflect.get(proxyState.proxy, 'name');
+        return blocks.createSnapshot(buildingBlocks, proxyState, version);
+      },
+    });
+    const state = valtioProxy<{ user: { name: string; age?: number } }>(
+      { user: { name: 'Ann' } },
+      { unstable_enhancers: [trackReads, readFirst] },
+    );
+    const { results } = collect(() => snapshot(state.user));
+    state.user.age = 20;
+    expect(results).toEqual([{ name: 'Ann' }, { name: 'Ann', age: 20 }]);
+  });
+
   it('should work if the enhancer reads a proxy before valtio knows it', () => {
     const readFirst: Enhancer = (blocks) => ({
       ...blocks,
@@ -421,7 +512,8 @@ describe('unstable_trackReads', () => {
         return proxyObject;
       },
     });
-    const options = { unstable_enhancers: [trackReads, readFirst] };
+    // In this order, the enhancer reads through the traps that track.
+    const options = { unstable_enhancers: [readFirst, trackReads] };
     const state = proxy<{ user?: { name: string } }>({});
     const { results } = collect(() => {
       state.user ??= valtioProxy({ name: 'Ann' }, options);
@@ -772,6 +864,22 @@ describe('when an effect runs', () => {
       disposes.forEach((dispose) => dispose());
     });
     expect(fn).toHaveBeenCalledTimes(30_000);
+  });
+
+  it('should not track what the cleanup of another effect reads', () => {
+    const state = proxy({ count: 0, other: 0 });
+    let dispose: (() => void) | undefined;
+    const { results } = collect(() => {
+      dispose?.();
+      dispose = effect(
+        () => {},
+        () => void state.other,
+      );
+      return state.count;
+    });
+    state.count++;
+    state.other++;
+    expect(results).toEqual([0, 1]);
   });
 
   it('should not run or keep its state after it is disposed while it runs', () => {

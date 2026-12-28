@@ -1,4 +1,5 @@
 import { watch } from './core.js';
+import { collectReads } from './tracker.js';
 
 /**
  * Runs `fn`, and runs it again after each change of the state that it read.
@@ -18,6 +19,8 @@ export function effect(fn: () => void, cleanup?: () => void): () => void {
   const unwatch = watch(fn);
   return () => {
     unwatch();
-    cleanup?.();
+    if (cleanup) {
+      collectReads(undefined, cleanup);
+    }
   };
 }

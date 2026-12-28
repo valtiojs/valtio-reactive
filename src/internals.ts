@@ -1,26 +1,21 @@
-import {
-  proxy,
-  type Unstable_GlobalState as GlobalState,
-} from 'valtio/vanilla';
+import { proxy, type Unstable_Enhancer as Enhancer } from 'valtio/vanilla';
 
-const globalStates: GlobalState[] = [];
+const enhancerArgs: Parameters<Enhancer>[] = [];
 
-// Only an enhancer gets the global state.
+// Only an enhancer gets the blocks and the global state.
 proxy(
   {},
   {
     unstable_enhancers: [
-      (blocks, globalState) => {
-        globalStates.push(globalState);
-        return blocks;
+      (...args) => {
+        enhancerArgs.push(args);
+        return args[0];
       },
     ],
   },
 );
 
-export const {
-  batch: batchState,
-  ownKeysKey,
-  proxyStates,
-  targetStates,
-} = globalStates[0]!;
+export const [
+  defaultBlocks,
+  { batch: batchState, ownKeysKey, proxyStates, targetStates },
+] = enhancerArgs[0]!;

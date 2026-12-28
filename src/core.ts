@@ -44,7 +44,7 @@ const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
         addListener(proxyObject, listener, [...values.keys()]),
       );
     }
-    const { target } = proxyStates.get(proxyObject)!;
+    const { target, children } = proxyStates.get(proxyObject)!;
     values.forEach((value, key) => {
       if (value === onlyPresence) {
         return;
@@ -57,7 +57,12 @@ const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
       }
       // Another enhancer or a getter can return a proxy that isn't a child.
       const nested = value as object;
-      if (isProxyObject(nested) && !reads.has(nested) && !isRef(nested)) {
+      if (
+        isProxyObject(nested) &&
+        !reads.has(nested) &&
+        // One that was marked with ref after a setter took it is still linked.
+        (!isRef(nested) || children.get(key)?.[0].proxy === nested)
+      ) {
         wholeProxies.add(nested);
       }
     });
@@ -73,20 +78,19 @@ type Unwatch = () => void;
 export const watch = (fn: () => void, isComputed = false): Unwatch => {
   let removeListeners: (() => void)[] = [];
   let running = false;
-  const listen = (reads: Reads) => {
-    const removePrevListeners = removeListeners;
-    // The writes of `fn` don't run it again.
-    removeListeners = listenToReads(reads, () => {
-      if (!running) {
-        enqueue(watcher);
-      }
-    });
-    // Last, since forgetting a proxy and adding it again is slow in valtio. What
-    // another enhancer reads here isn't read by an outer effect.
+  // What an enhancer reads for a listener isn't read by an outer effect.
+  const listen = (reads: Reads) =>
     collectReads(undefined, () => {
+      const removePrevListeners = removeListeners;
+      // The writes of `fn` don't run it again.
+      removeListeners = listenToReads(reads, () => {
+        if (!running) {
+          enqueue(watcher);
+        }
+      });
+      // Last, since forgetting a proxy and adding it again is slow in valtio.
       removePrevListeners.forEach((removeListener) => removeListener());
     });
-  };
   const unwatch = () => {
     if (!watcher.stopped) {
       stopWatcher(watcher);

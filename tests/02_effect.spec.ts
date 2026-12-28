@@ -333,6 +333,23 @@ describe('what an effect tracks', () => {
     expect(name.results).toEqual(['Ann']);
   });
 
+  it('should track an object that was marked with ref after a setter took it', () => {
+    let selected = proxy({ count: 0 });
+    const state = proxy({
+      get selected() {
+        return selected;
+      },
+      set selected(value) {
+        selected = value;
+      },
+    });
+    state.selected = proxy({ count: 1 });
+    ref(state.selected);
+    const { results } = collect(() => snapshot(state.selected).count);
+    selected.count++;
+    expect(results).toEqual([1, 2]);
+  });
+
   it('should track an object if the setter refused to replace it', () => {
     let selected = { count: 0 };
     const state = proxy({
@@ -571,31 +588,30 @@ describe('unstable_trackReads', () => {
     expect(results).toEqual([{ name: 'Ann' }, { name: 'Ann', age: 20 }]);
   });
 
-  it('should not track what the enhancer reads to remove a listener', () => {
-    const readLast: Enhancer = (blocks) => ({
+  it('should not track what the enhancer reads for a listener', () => {
+    const debug = proxy({ added: 0, removed: 0 });
+    const readDebug: Enhancer = (blocks) => ({
       ...blocks,
-      addListener: (buildingBlocks, proxyState, listener, keys) => {
-        const removeListener = blocks.addListener(
-          buildingBlocks,
-          proxyState,
-          listener,
-          keys,
-        );
+      addListener: (...args) => {
+        void debug.added;
+        const removeListener = blocks.addListener(...args);
         return () => {
-          Reflect.get(proxyState.proxy, 'other');
+          void debug.removed;
           removeListener();
         };
       },
     });
-    const state = valtioProxy(
-      { count: 0, other: 0 },
-      { unstable_enhancers: [trackReads, readLast] },
+    const user = valtioProxy(
+      { name: 'Ann' },
+      { unstable_enhancers: [readDebug] },
     );
+    const state = proxy({ count: 0, user });
     const { results } = collect(() => {
-      effect(() => void state.count)();
+      effect(() => void state.user)();
       return state.count;
     });
-    state.other++;
+    debug.added++;
+    debug.removed++;
     expect(results).toEqual([0]);
   });
 

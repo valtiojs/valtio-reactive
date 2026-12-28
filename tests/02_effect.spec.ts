@@ -52,6 +52,58 @@ describe('what an effect tracks', () => {
     expect(inherited.results).toEqual([1, 2]);
   });
 
+  it('should track the own keys of an object that is not extensible', () => {
+    const state = proxy<Record<string, number>>(
+      Object.preventExtensions({ a: 1, b: 2 }),
+    );
+    const { results } = collect(() => Reflect.ownKeys(state).join());
+    delete state.a;
+    expect(results).toEqual(['a,b', 'b']);
+  });
+
+  it('should track a property whose getter threw', () => {
+    let count: number | undefined;
+    const state = proxy({
+      get count() {
+        if (count === undefined) {
+          throw new Error('not ready');
+        }
+        return count;
+      },
+      set count(value) {
+        count = value;
+      },
+    });
+    const { results } = collect(() => {
+      try {
+        return state.count;
+      } catch {
+        return 'not ready';
+      }
+    });
+    count = 0;
+    state.count = 1;
+    expect(results).toEqual(['not ready', 1]);
+  });
+
+  it('should track what a setter reads, also its own property', () => {
+    let count = 0;
+    const state = proxy({
+      get count() {
+        return count;
+      },
+      set count(value) {
+        count = this.count < value ? value : count;
+      },
+    });
+    const fn = vi.fn(() => {
+      state.count = 10;
+    });
+    effect(fn);
+    state.count = 20;
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
   it('should track what a getter reads', () => {
     const state = proxy({
       count: 1,
@@ -305,10 +357,83 @@ describe('unstable_trackReads', () => {
       [1, 1],
     ]);
   });
+
+  it('should use a handler that leaves a trap undefined', () => {
+    const removeGet: Enhancer = (blocks) => ({
+      ...blocks,
+      handler: { ...blocks.handler, ...({ get: undefined } as object) },
+    });
+    const state = valtioProxy(
+      { count: 0 },
+      { unstable_enhancers: [trackReads, removeGet] },
+    );
+    const { results } = collect(() => state.count);
+    state.count++;
+    expect(results).toEqual([0, 1]);
+  });
+
+  it('should use a handler that inherits its traps', () => {
+    const defineProperty = vi.fn(Reflect.defineProperty);
+    const inheritTraps: Enhancer = (blocks) => ({
+      ...blocks,
+      handler: Object.create({ ...blocks.handler, defineProperty }),
+    });
+    const state = valtioProxy(
+      { count: 0 },
+      { unstable_enhancers: [trackReads, inheritTraps] },
+    );
+    const { results } = collect(() => state.count);
+    defineProperty.mockClear();
+    state.count++;
+    expect(results).toEqual([0, 1]);
+    expect(snapshot(state)).toEqual({ count: 1 });
+    expect(defineProperty).toHaveBeenCalledTimes(1);
+  });
+
+  it('should not track what the enhancer reads after a write', () => {
+    const readAll: Enhancer = (blocks) => ({
+      ...blocks,
+      notifyUpdate: (buildingBlocks, proxyState, keys) => {
+        blocks.notifyUpdate(buildingBlocks, proxyState, keys);
+        JSON.stringify(proxyState.proxy);
+      },
+    });
+    const state = valtioProxy(
+      { count: 1, saved: 0, other: 0 },
+      { unstable_enhancers: [trackReads, readAll] },
+    );
+    const fn = vi.fn(() => {
+      state.saved = state.count;
+    });
+    effect(fn);
+    state.other++;
+    expect(fn).toHaveBeenCalledTimes(1);
+    state.count++;
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('should work if the enhancer reads a proxy before valtio knows it', () => {
+    const readFirst: Enhancer = (blocks) => ({
+      ...blocks,
+      newProxy: (buildingBlocks, target, handler) => {
+        const proxyObject = blocks.newProxy(buildingBlocks, target, handler);
+        Object.values(proxyObject);
+        return proxyObject;
+      },
+    });
+    const options = { unstable_enhancers: [trackReads, readFirst] };
+    const state = proxy<{ user?: { name: string } }>({});
+    const { results } = collect(() => {
+      state.user ??= valtioProxy({ name: 'Ann' }, options);
+      return state.user.name;
+    });
+    state.user!.name = 'Bob';
+    expect(results).toEqual(['Ann', 'Bob']);
+  });
 });
 
 describe('when an effect runs', () => {
-  it('should run once for a write, after chained computed values', () => {
+  it('should run once for a write, after chained computed properties', () => {
     const state = proxy({ count: 1, other: 0 });
     const first = computed({
       value: () => {
@@ -318,7 +443,7 @@ describe('when an effect runs', () => {
     });
     const second = computed({ value: () => first.value * 10 });
     const { results } = collect(() => [state.count, second.value]);
-    // Runs only the first computed, so its subscription is the newest one.
+    // Runs only the first one, so its listener is added after the others.
     state.other++;
     state.count = 2;
     expect(results).toEqual([
@@ -447,7 +572,7 @@ describe('when an effect runs', () => {
     expect(state.done).toBe(1000);
   });
 
-  it('should run after a computed value that was created later', () => {
+  it('should run after a computed property that was created later', () => {
     const state = proxy({ count: 1 });
     const holder = proxy<{ derived?: { double: number } }>({});
     const { results } = collect(() => [state.count, holder.derived?.double]);
@@ -460,7 +585,7 @@ describe('when an effect runs', () => {
     ]);
   });
 
-  it('should not see an old computed value after the write of another effect', () => {
+  it('should not see an old computed property after the write of another effect', () => {
     const state = proxy({ source: 1, copy: 1 });
     const derived = computed({ double: () => state.copy * 2 });
     effect(() => {
@@ -534,7 +659,7 @@ describe('when an effect runs', () => {
       expect(getErrors(() => state.count++)).toHaveLength(1);
     });
 
-    it('should stop if it is one of computed values', () => {
+    it('should stop if it is one of computed properties', () => {
       const state = proxy({ count: 0, isLoop: false });
       const first: { value: number } = computed({
         value: () => (state.isLoop ? second.value + 1 : state.count),
@@ -544,7 +669,7 @@ describe('when an effect runs', () => {
     });
   });
 
-  it('should run again if its write changes a computed value it read', () => {
+  it('should run again if its write changes a computed property it read', () => {
     const state = proxy({ count: 1 });
     const derived = computed({ double: () => state.count * 2 });
     const { results } = collect(() => {
@@ -621,26 +746,50 @@ describe('when an effect runs', () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it('should run in the order of creation, also if created after a write', () => {
+    const state = proxy({ count: 0 });
+    const order: number[] = [];
+    const add = (id: number) =>
+      effect(() => {
+        void state.count;
+        order.push(id);
+      });
+    [1, 2, 3].forEach(add);
+    state.count++;
+    add(4);
+    order.length = 0;
+    state.count++;
+    expect(order).toEqual([1, 2, 3, 4]);
+  });
+
   it('should not count toward the limit of runs after it is disposed', () => {
     const state = proxy({ count: 0 });
     const fn = vi.fn(() => state.count);
-    const disposes = Array.from({ length: 12_000 }, () => effect(fn));
+    // More than the limit, which the effects of the other tests raise.
+    const disposes = Array.from({ length: 30_000 }, () => effect(fn));
     batch(() => {
       state.count++;
       disposes.forEach((dispose) => dispose());
     });
-    expect(fn).toHaveBeenCalledTimes(12_000);
+    expect(fn).toHaveBeenCalledTimes(30_000);
   });
 
-  it('should not run after it is disposed while it runs', () => {
-    const state = proxy({ count: 0 });
+  it('should not run or keep its state after it is disposed while it runs', () => {
+    let subscribedProxies: ReadonlySet<object> | undefined;
+    const getGlobalState: Enhancer = (blocks, globalState) => {
+      ({ subscribedProxies } = globalState);
+      return blocks;
+    };
+    const state = proxy({ count: 0 }, { unstable_enhancers: [getGlobalState] });
     const fn = vi.fn(() => {
       if (state.count) {
         dispose();
       }
     });
     const dispose = effect(fn);
+    expect(subscribedProxies!.has(state)).toBe(true);
     state.count++;
+    expect(subscribedProxies!.has(state)).toBe(false);
     state.count++;
     expect(fn).toHaveBeenCalledTimes(2);
   });

@@ -9,7 +9,7 @@ export type Reads = Map<object, Map<Key, unknown>>;
 
 let currentReads: Reads | undefined;
 
-export const collectReads = (reads: Reads, fn: () => void) => {
+export const collectReads = (reads: Reads | undefined, fn: () => void) => {
   const prevReads = currentReads;
   currentReads = reads;
   try {
@@ -24,11 +24,12 @@ const getValues = (target: object): Map<Key, unknown> | undefined => {
     return undefined;
   }
   // Not the receiver, which can be an object that inherits from the proxy.
-  const { proxy: proxyObject, initializing } = targetStates.get(target)!;
+  const proxyState = targetStates.get(target);
   // Creating a proxy writes to it, which isn't a write of the effect.
-  if (initializing) {
+  if (!proxyState || proxyState.initializing) {
     return undefined;
   }
+  const { proxy: proxyObject } = proxyState;
   let values = currentReads.get(proxyObject);
   if (!values) {
     currentReads.set(proxyObject, (values = new Map()));
@@ -36,11 +37,14 @@ const getValues = (target: object): Map<Key, unknown> | undefined => {
   return values;
 };
 
+// The value of a key whose descriptor or presence was read, but not its value.
+const onlyPresence = Symbol();
+
 const recordPresence = (target: object, key: Key) => {
   const values = getValues(target);
   // Object.keys and a spread read each descriptor after the own keys.
   if (values && !values.has(ownKeysKey) && !values.has(key)) {
-    values.set(key, undefined);
+    values.set(key, onlyPresence);
   }
 };
 
@@ -67,36 +71,37 @@ export const isTracked = (proxyObject: object): boolean =>
  * );
  */
 export function trackReads(blocks: BuildingBlocks): BuildingBlocks {
-  const handler = {
-    get: Reflect.get,
-    has: Reflect.has,
-    getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
-    ownKeys: Reflect.ownKeys,
-    set: Reflect.set,
-    deleteProperty: Reflect.deleteProperty,
-    ...blocks.handler,
-  };
-  const trackingHandler: typeof blocks.handler = {
+  // A trap can be undefined, or inherited if the handler is a class instance.
+  const { handler } = blocks;
+  const trackingHandler: typeof handler & { __proto__: object } = {
+    __proto__: handler,
     ...handler,
     get(target, key, receiver) {
-      const value: unknown = handler.get(target, key, receiver);
-      getValues(target)?.set(key, value);
-      return value;
+      let value: unknown;
+      try {
+        value = handler.get
+          ? handler.get(target, key, receiver)
+          : Reflect.get(target, key, receiver);
+        return value;
+      } finally {
+        getValues(target)?.set(key, value);
+      }
     },
     has(target, key) {
       recordPresence(target, key);
-      return handler.has(target, key);
+      return handler.has ? handler.has(target, key) : Reflect.has(target, key);
     },
     getOwnPropertyDescriptor(target, key) {
       recordPresence(target, key);
-      return handler.getOwnPropertyDescriptor(target, key);
+      return handler.getOwnPropertyDescriptor
+        ? handler.getOwnPropertyDescriptor(target, key)
+        : Reflect.getOwnPropertyDescriptor(target, key);
     },
     ownKeys(target) {
-      // No key can be added to a collection that valtio is sealing.
-      if (Reflect.isExtensible(target)) {
-        getValues(target)?.set(ownKeysKey, undefined);
-      }
-      return handler.ownKeys(target);
+      getValues(target)?.set(ownKeysKey, undefined);
+      return handler.ownKeys
+        ? handler.ownKeys(target)
+        : Reflect.ownKeys(target);
     },
     set(target, key, value, receiver) {
       const values = getValues(target);
@@ -104,24 +109,31 @@ export function trackReads(blocks: BuildingBlocks): BuildingBlocks {
       // A getter or another enhancer can return an object that isn't stored here.
       const readStored =
         wasRead && values!.get(key) === getStoredValue(target, key);
-      const result = handler.set(target, key, value, receiver);
+      const result = handler.set
+        ? handler.set(target, key, value, receiver)
+        : Reflect.set(target, key, value, receiver);
       if (readStored) {
         // Nothing re-runs the effect to read the object that it wrote.
         values!.set(key, getStoredValue(target, key));
-      } else if (!wasRead) {
+      } else if (!wasRead && values?.get(key) === onlyPresence) {
         // JavaScript reads the descriptor of the key that it writes.
-        values?.delete(key);
+        values.delete(key);
       }
       return result;
     },
     deleteProperty(target, key) {
       getValues(target);
-      return handler.deleteProperty(target, key);
+      return handler.deleteProperty
+        ? handler.deleteProperty(target, key)
+        : Reflect.deleteProperty(target, key);
     },
   };
   const trackingBlocks = {
     ...blocks,
     handler: trackingHandler,
+    // What another enhancer reads here isn't read by the effect that writes.
+    notifyUpdate: (...args: Parameters<typeof blocks.notifyUpdate>) =>
+      collectReads(undefined, () => blocks.notifyUpdate(...args)),
     [trackedKey]: true,
   };
   return trackingBlocks;

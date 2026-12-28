@@ -47,7 +47,7 @@ These aren't tracked:
 
 - A proxy created with `proxy` from `valtio` without `unstable_trackReads`. In development, an effect that reads no tracked state warns. If such a proxy is stored in tracked state, an effect that reads it runs for every change in it.
 - A proxy created with `unstable_deepProxy` without `unstable_trackReads`.
-- What an effect reads of a snapshot. `snapshot(state.user)` in an effect tracks all of `state.user`, and `snapshot(state)` tracks nothing.
+- What an effect reads of a snapshot. With `snapshot(state.user)`, it re-runs for any change in `state.user`, unless it also reads or writes the properties of `state.user` itself. `snapshot(state)` tracks nothing.
 - A set returned by a method of a `proxySet`, such as `union`. Pass it to `proxySet` to track it.
 
 ---
@@ -130,7 +130,7 @@ If an effect reads an object from the state and passes it on without reading or 
 
 #### Writing state in an effect
 
-- An effect isn't re-run by its own writes, so `state.count++` in an effect doesn't loop.
+- An effect isn't re-run by its own writes, so `state.count++` in an effect doesn't loop. What an effect created in it writes at first counts as its own writes too.
 - What a write triggers runs after the effect returns, also for a write in `batch`. If the effect reads a computed property that its write changes, it gets the old value first, and then re-runs with the new one.
 - Effects that write what each other reads can loop. After 10,000 runs, and 10 more for each effect and computed property that exists, this stops with an error, and the effects and computed properties that are still waiting don't run. A loop that goes through a callback of `subscribe` doesn't stop.
 - Some writes read too. `push` reads the array, so two effects that push to one array loop. Adding an entry to a `proxyMap` or a `proxySet` reads its size, and writing a property that has a getter runs the getter.

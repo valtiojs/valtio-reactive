@@ -13,7 +13,7 @@ describe('computed', () => {
     expect([derived.double, chained.quadruple]).toEqual([10, 20]);
   });
 
-  it('should update once after the computed values that it reads', () => {
+  it('should update once after the computed properties that it reads', () => {
     const state = proxy({ count: 1, extra: 1 });
     const derived = computed({ double: () => state.count * 2 });
     const getTotal = vi.fn(() => derived.double + state.extra);

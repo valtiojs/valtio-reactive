@@ -42,7 +42,7 @@ export const stopWatcher = (watcher: Watcher) => {
 };
 
 // By id, since a watcher can use what those created before it make. Computed
-// values go first, so that no effect sees an old one.
+// properties go first, so that no effect sees an old one.
 const isBefore = (a: Watcher, b: Watcher): boolean =>
   a.isComputed === b.isComputed
     ? a.pass < b.pass || (a.pass === b.pass && a.id < b.id)
@@ -121,7 +121,7 @@ const flush = () => {
   if (runs > maxRuns) {
     throwInDelivery(
       new Error(
-        'Effects or computed values keep running each other. Check for ones that change what each other reads.',
+        'Effects or computed properties keep running each other. Check for ones that change what each other reads.',
       ),
     );
   }
@@ -142,7 +142,7 @@ export const enqueue = (watcher: Watcher) => {
       : currentPass + 1;
   push(watcher);
   if (!flushing && !batchState.pending.has(flushSubscription)) {
-    // Ahead of the other subscriptions, so that they see the new computed values.
+    // First, so that the other subscriptions see the new computed properties.
     batchState.pending = new Set([flushSubscription, ...batchState.pending]);
   }
 };

@@ -4,7 +4,7 @@ import {
   unstable_isRef as isRef,
 } from 'valtio/vanilla';
 
-import { proxyStates } from './internals.js';
+import { ownKeysKey, proxyStates } from './internals.js';
 import { createWatcher, enqueue, lastId, stopWatcher } from './queue.js';
 import { collectReads, type Reads } from './tracker.js';
 
@@ -22,6 +22,16 @@ const addListener = (
 const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
   const removeListeners: (() => void)[] = [];
   const wholeProxies = new Set<object>();
+  reads.forEach((values, proxyObject) => {
+    const { target } = proxyStates.get(proxyObject)!;
+    // Valtio seals a new collection, which reads its keys. They can't change.
+    if (values.has(ownKeysKey) && Object.isSealed(target)) {
+      values.delete(ownKeysKey);
+      if (!values.size) {
+        reads.delete(proxyObject);
+      }
+    }
+  });
   reads.forEach((values, proxyObject) => {
     if (values.size) {
       removeListeners.push(
@@ -95,7 +105,7 @@ export const watch = (fn: () => void, isComputed = false): Unwatch => {
     lastId === watcher.id
   ) {
     console.warn(
-      'An effect or a computed value read no tracked state, so it will not run again. Read the properties of state created with proxy(), proxyMap() or proxySet() from valtio-reactive, or with unstable_trackReads.',
+      'An effect or a computed property read no tracked state, so it will not run again. Read the properties of state created with proxy(), proxyMap() or proxySet() from valtio-reactive, or with unstable_trackReads.',
     );
   }
   return unwatch;

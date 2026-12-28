@@ -19,6 +19,7 @@
 - `batch` is the one from `valtio`, so an inner `batch` waits for the outer one
 - An effect isn't re-run by its own writes, and an object whose properties it writes isn't tracked as a whole
 - An effect isn't re-run for what an effect created in it reads
+- A write through a setter counts as a write of that property too, so an effect that reads it can run twice
 - An effect or a computed property whose first run throws isn't re-run
 - An effect is re-run after a `batch` that changes a value and sets it back
 - Effects and computed properties that keep running each other stop with an error

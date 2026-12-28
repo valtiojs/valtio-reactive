@@ -9,6 +9,9 @@ import { proxy } from './proxy.js';
  * `valtio-reactive`, or with `unstable_trackReads`. It never stops updating, so
  * use it for state that lives as long as the app.
  *
+ * A function can't return a snapshot, which valtio doesn't take into a proxy.
+ * Return a copy of it instead.
+ *
  * It throws if a function does at first. A later error is reported as one in a
  * callback of `subscribe` is, and the property keeps its value.
  *

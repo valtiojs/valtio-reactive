@@ -8,6 +8,7 @@ import { ownKeysKey, proxyStates } from './internals.js';
 import { createWatcher, enqueue, lastId, stopWatcher } from './queue.js';
 import {
   collectReads,
+  getStoredChild,
   onlyPresence,
   readToSeal,
   type Reads,
@@ -43,13 +44,13 @@ const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
         addListener(proxyObject, listener, [...values.keys()]),
       );
     }
-    const { children } = proxyStates.get(proxyObject)!;
+    const { target } = proxyStates.get(proxyObject)!;
     values.forEach((value, key) => {
       if (value === onlyPresence) {
         return;
       }
       // Nothing re-runs the effect to read a child that it wrote after reading.
-      const child = children.get(key)?.[0].proxy;
+      const child = getStoredChild(target, key);
       // A nested object with no reads or writes under it is used whole.
       if (child && !reads.has(child)) {
         wholeProxies.add(child);
@@ -80,8 +81,11 @@ export const watch = (fn: () => void, isComputed = false): Unwatch => {
         enqueue(watcher);
       }
     });
-    // Last, since forgetting a proxy and adding it again is slow in valtio.
-    removePrevListeners.forEach((removeListener) => removeListener());
+    // Last, since forgetting a proxy and adding it again is slow in valtio. What
+    // another enhancer reads here isn't read by an outer effect.
+    collectReads(undefined, () => {
+      removePrevListeners.forEach((removeListener) => removeListener());
+    });
   };
   const unwatch = () => {
     if (!watcher.stopped) {

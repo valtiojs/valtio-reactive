@@ -31,7 +31,8 @@ export const collectReads = <T>(reads: Reads | undefined, fn: () => T): T => {
   }
 };
 
-// Not by the receiver, which can be an object that inherits from the proxy.
+// Another object can inherit from the proxy and be the receiver of its traps, so
+// the target tells which proxy it is.
 const ensureValues = (target: object): Map<Key, unknown> | undefined => {
   if (!currentReads) {
     return undefined;
@@ -48,12 +49,26 @@ const ensureValues = (target: object): Map<Key, unknown> | undefined => {
   return values;
 };
 
+const isAccessor = (target: object, key: Key): boolean => {
+  const desc = Reflect.getOwnPropertyDescriptor(target, key);
+  return !desc || !('value' in desc);
+};
+
+// Valtio also has a child for what a setter took, which it may not have stored.
+export const getStoredChild = (
+  target: object,
+  key: Key,
+): object | undefined => {
+  const child = targetStates.get(target)!.children.get(key)?.[0].proxy;
+  return child && !isAccessor(target, key) ? child : undefined;
+};
+
 const recordValue = (target: object, key: Key, value: unknown) => {
-  const values = ensureValues(target);
-  if (values) {
-    const child = targetStates.get(target)!.children.get(key)?.[0].proxy;
-    values.set(key, value === child ? undefined : value);
-  }
+  // Without a value, the child that is there after the run is used.
+  ensureValues(target)?.set(
+    key,
+    value === getStoredChild(target, key) ? undefined : value,
+  );
 };
 
 const recordPresence = (target: object, key: Key) => {
@@ -97,8 +112,11 @@ const pauseReads = (blocks: BuildingBlocks): Partial<BuildingBlocks> =>
         : [
             [
               name,
-              (...args: unknown[]) =>
-                collectReads(undefined, () => (block as Block)(...args)),
+              function (this: unknown, ...args: unknown[]) {
+                return collectReads(undefined, () =>
+                  (block as Block).apply(this, args),
+                );
+              },
             ],
           ];
     }),
@@ -120,7 +138,7 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
     deleteProperty: Reflect.deleteProperty,
     ...bindTraps(blocks.handler),
   };
-  const handler: typeof blocks.handler = {
+  const handler = Object.freeze<typeof blocks.handler>({
     ...traps,
     get(target, key, receiver) {
       let value: unknown;
@@ -147,8 +165,13 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
       const values = ensureValues(target);
       const wasRead = values?.has(key);
       const result = traps.set(target, key, value, receiver);
-      // JavaScript reads the descriptor of the key that it writes.
-      if (!wasRead && values?.get(key) === onlyPresence) {
+      // JavaScript reads the descriptor of the key that it writes, unless a setter
+      // takes the value.
+      if (
+        !wasRead &&
+        values?.get(key) === onlyPresence &&
+        !isAccessor(target, key)
+      ) {
         values.delete(key);
       }
       return result;
@@ -157,7 +180,7 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
       ensureValues(target);
       return traps.deleteProperty(target, key);
     },
-  };
+  });
   const trackingBlocks = {
     ...blocks,
     ...pauseReads(blocks),
@@ -167,8 +190,9 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
   return trackingBlocks;
 };
 
-// Most proxies have no other enhancer, so they share it.
-const trackedDefaultBlocks = addTracking(defaultBlocks);
+// Most proxies have no other enhancer, so they share it. An enhancer that changes
+// it would change them all.
+const trackedDefaultBlocks = Object.freeze(addTracking(defaultBlocks));
 
 /**
  * An enhancer that makes `effect` and `computed` track the reads of a proxy.
@@ -178,6 +202,8 @@ const trackedDefaultBlocks = addTracking(defaultBlocks);
  *
  * @example
  * import { proxy } from 'valtio';
+ * import { unstable_trackReads } from 'valtio-reactive';
+ *
  * const state = proxy(
  *   { count: 0 },
  *   { unstable_enhancers: [unstable_trackReads, otherEnhancer] },

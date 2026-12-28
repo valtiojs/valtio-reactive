@@ -118,6 +118,31 @@ describe('what an effect tracks', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it('should track the presence that a setter reads of its own property', () => {
+    const state = proxy<{ count?: number }>({
+      set count(_: number) {
+        void ('count' in this);
+      },
+    });
+    const fn = vi.fn(() => {
+      state.count = 1;
+    });
+    effect(fn);
+    delete state.count;
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('should track the presence of a property that it writes afterwards', () => {
+    const state = proxy<{ count?: number }>({});
+    const { results } = collect(() => {
+      const hasCount = 'count' in state;
+      state.count = 1;
+      return hasCount;
+    });
+    delete state.count;
+    expect(results).toEqual([false, false]);
+  });
+
   it('should track what a getter reads', () => {
     const state = proxy({
       count: 1,
@@ -283,6 +308,49 @@ describe('what an effect tracks', () => {
       return snapshot(current).count;
     });
     selected.count++;
+    expect(results).toEqual([0, 1]);
+  });
+
+  it('should track what a getter returned, not what its setter took', () => {
+    const state = proxy({
+      users: { ann: { name: 'Ann', age: 20 }, bob: { name: 'Bob', age: 20 } },
+      id: 'ann' as 'ann' | 'bob',
+      get selected() {
+        return this.users[this.id];
+      },
+      set selected(user) {
+        this.id = user.name === 'Ann' ? 'ann' : 'bob';
+      },
+    });
+    state.selected = state.users.bob;
+    state.id = 'ann';
+    const whole = collect(() => state.selected);
+    const name = collect(() => state.selected.name);
+    state.users.bob.age++;
+    expect(whole.results).toHaveLength(1);
+    state.users.ann.age++;
+    expect(whole.results).toHaveLength(2);
+    expect(name.results).toEqual(['Ann']);
+  });
+
+  it('should track an object if the setter refused to replace it', () => {
+    let selected = { count: 0 };
+    const state = proxy({
+      get selected() {
+        return selected;
+      },
+      set selected(value) {
+        selected = value.count < 0 ? selected : value;
+      },
+    });
+    const accepted = proxy({ count: 0 });
+    state.selected = accepted;
+    const { results } = collect(() => {
+      const current = state.selected;
+      state.selected = { count: -1 };
+      return snapshot(current).count;
+    });
+    accepted.count++;
     expect(results).toEqual([0, 1]);
   });
 
@@ -501,6 +569,70 @@ describe('unstable_trackReads', () => {
     const { results } = collect(() => snapshot(state.user));
     state.user.age = 20;
     expect(results).toEqual([{ name: 'Ann' }, { name: 'Ann', age: 20 }]);
+  });
+
+  it('should not track what the enhancer reads to remove a listener', () => {
+    const readLast: Enhancer = (blocks) => ({
+      ...blocks,
+      addListener: (buildingBlocks, proxyState, listener, keys) => {
+        const removeListener = blocks.addListener(
+          buildingBlocks,
+          proxyState,
+          listener,
+          keys,
+        );
+        return () => {
+          Reflect.get(proxyState.proxy, 'other');
+          removeListener();
+        };
+      },
+    });
+    const state = valtioProxy(
+      { count: 0, other: 0 },
+      { unstable_enhancers: [trackReads, readLast] },
+    );
+    const { results } = collect(() => {
+      effect(() => void state.count)();
+      return state.count;
+    });
+    state.other++;
+    expect(results).toEqual([0]);
+  });
+
+  it('should call a block with its building blocks as `this`', () => {
+    const onChange = vi.fn();
+    const reportChanges: Enhancer = (blocks) => ({
+      ...blocks,
+      onChange,
+      pushVersion(this: { onChange: () => void }, ...args) {
+        this.onChange();
+        blocks.pushVersion(...args);
+      },
+    });
+    const state = valtioProxy(
+      { count: 0 },
+      { unstable_enhancers: [trackReads, reportChanges] },
+    );
+    onChange.mockClear();
+    state.count++;
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('should not let an enhancer change the other proxies', () => {
+    const breakGet: Enhancer = (blocks) => {
+      Object.assign(blocks.handler, { get: () => 'broken' });
+      return blocks;
+    };
+    const breakBlocks: Enhancer = (blocks) =>
+      Object.assign(blocks, { canProxy: () => false });
+    const state = proxy({ name: 'Ann' });
+    expect(() =>
+      valtioProxy({}, { unstable_enhancers: [breakGet, trackReads] }),
+    ).toThrow(TypeError);
+    expect(() =>
+      valtioProxy({}, { unstable_enhancers: [breakBlocks, trackReads] }),
+    ).toThrow(TypeError);
+    expect(state.name).toBe('Ann');
   });
 
   it('should work if the enhancer reads a proxy before valtio knows it', () => {

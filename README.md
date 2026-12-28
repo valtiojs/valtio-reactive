@@ -69,7 +69,7 @@ const map = proxyMap([['key', 'value']], options);
 effect(() => console.log(state.count, map.get('key')));
 ```
 
-- Put it first, so that it sees what the other enhancers return, and what their building blocks read isn't tracked as read by the effect.
+- Put it first, so that it sees what the other enhancers return, and what their building blocks read isn't tracked as read by the effect. In another order, an effect can miss changes or run too often.
 - An object keeps the enhancers of its first proxy. A plain object that is assigned to a proxy later gets those of that proxy.
 - `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` take `unstable_enhancers` too, and put `unstable_trackReads` before them.
 
@@ -132,9 +132,9 @@ If an effect reads an object from the state and passes it on without reading or 
 
 - An effect isn't re-run by its own writes, so `state.count++` in an effect doesn't loop. What an effect created in it writes at first counts as its own writes too.
 - What a write triggers runs after the effect returns, also for a write in `batch`. If the effect reads a computed property that its write changes, it gets the old value first, and then re-runs with the new one.
-- Effects that write what each other reads can loop. After 10,000 runs, and 10 more for each effect and computed property that exists, this stops with an error, and the effects and computed properties that are still waiting don't run. A loop that goes through a callback of `subscribe` doesn't stop.
+- Effects that write what each other reads can loop. After 10,000 runs, and 10 more for each effect and computed property that existed at the start, this stops with an error, and the effects and computed properties that are still waiting don't run. A loop that goes through a callback of `subscribe` doesn't stop.
 - Some writes read too. `push` reads the array, so two effects that push to one array loop. Adding an entry to a `proxyMap` or a `proxySet` reads its size and whether the entry exists, so if you delete the entry, the effect re-runs and adds it back. Writing a property that has a getter runs the getter.
-- An object that the effect puts in place of one that it read is tracked. One that it adds without reading, such as an item that it pushes, isn't until a later run reads it.
+- If an effect writes an object to a property that it read, that object is tracked too, unless the property has a setter. An object that it only adds, such as an item that it pushes or an entry of a `proxyMap` that it deletes and sets again, isn't tracked until a later run reads it.
 - A write through a setter counts as a write of that property too, so effects can run twice. Use `batch` to run them once.
 
 #### Errors in an effect

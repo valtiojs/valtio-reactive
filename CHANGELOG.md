@@ -15,7 +15,7 @@
 - **Breaking:** ESM only
 - **Breaking:** an error in an effect or a computed property is no longer thrown from the write that triggered it, and `batch` throws it in an `AggregateError`
 - **Breaking:** what is written in an effect or a `subscribe` callback triggers effects and computed properties only after the callbacks that are running
-- **Breaking:** a function of `computed` can't return a snapshot or an object from one, as valtio v3 doesn't take these into a proxy
+- **Breaking:** a function of `computed` can't return a snapshot of an object or an array, unless it is marked with `ref`, as valtio v3 doesn't take it into a proxy
 - `batch` is the one from `valtio`, so an inner `batch` waits for the outer one
 - An effect isn't re-run by its own writes, and an object whose properties it writes isn't tracked as a whole
 - An effect isn't re-run for what an effect created in it reads

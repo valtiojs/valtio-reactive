@@ -25,8 +25,10 @@ const addListener = (
   return buildingBlocks.addListener(buildingBlocks, proxyState, listener, keys);
 };
 
-const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
-  const removeListeners: (() => void)[] = [];
+const listenToReads = (
+  reads: Reads,
+  listen: (proxyObject: object, keys?: (string | symbol)[]) => void,
+) => {
   const wholeProxies = new Set<object>();
   reads.forEach((values, proxyObject) => {
     const { target } = proxyStates.get(proxyObject)!;
@@ -40,9 +42,7 @@ const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
   });
   reads.forEach((values, proxyObject) => {
     if (values.size) {
-      removeListeners.push(
-        addListener(proxyObject, listener, [...values.keys()]),
-      );
+      listen(proxyObject, [...values.keys()]);
     }
     const { target, children } = proxyStates.get(proxyObject)!;
     values.forEach((value, key) => {
@@ -67,10 +67,7 @@ const listenToReads = (reads: Reads, listener: () => void): (() => void)[] => {
       }
     });
   });
-  wholeProxies.forEach((proxyObject) => {
-    removeListeners.push(addListener(proxyObject, listener));
-  });
-  return removeListeners;
+  wholeProxies.forEach((proxyObject) => listen(proxyObject));
 };
 
 type Unwatch = () => void;
@@ -82,14 +79,22 @@ export const watch = (fn: () => void, isComputed = false): Unwatch => {
   const listen = (reads: Reads) =>
     collectReads(undefined, () => {
       const removePrevListeners = removeListeners;
-      // The writes of `fn` don't run it again.
-      removeListeners = listenToReads(reads, () => {
+      removeListeners = [];
+      // A new one each time, so that removing the previous one keeps it.
+      const listener = () => {
+        // The writes of `fn` don't run it again.
         if (!running) {
           enqueue(watcher);
         }
-      });
-      // Last, since forgetting a proxy and adding it again is slow in valtio.
-      removePrevListeners.forEach((removeListener) => removeListener());
+      };
+      try {
+        listenToReads(reads, (proxyObject, keys) => {
+          removeListeners.push(addListener(proxyObject, listener, keys));
+        });
+      } finally {
+        // Last, since forgetting a proxy and adding it again is slow in valtio.
+        removePrevListeners.forEach((removeListener) => removeListener());
+      }
     });
   const unwatch = () => {
     if (!watcher.stopped) {

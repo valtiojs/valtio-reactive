@@ -134,7 +134,7 @@ If an effect reads an object from the state and passes it on without reading or 
 - What a write triggers runs after the effect returns, also for a write in `batch`. If the effect reads a computed property that its write changes, it gets the old value first, and then re-runs with the new one.
 - Effects that write what each other reads can loop. After 10,000 runs, and 10 more for each effect and computed property that existed at the start, this stops with an error, and the effects and computed properties that are still waiting don't run. A loop that goes through a callback of `subscribe` doesn't stop.
 - Some writes read too. `push` reads the array, so two effects that push to one array loop. Adding an entry to a `proxyMap` or a `proxySet` reads its size and whether the entry exists, so if you delete the entry, the effect re-runs and adds it back. Writing a property that has a getter runs the getter.
-- If an effect writes an object to a property that it read, that object is tracked too, unless the property has a setter. An object that it only adds, such as an item that it pushes or an entry of a `proxyMap` that it deletes and sets again, isn't tracked until a later run reads it.
+- If an effect writes an object to a property that it read, that object is tracked too, unless the property has a setter. An object that it only adds, such as an item that it pushes or a new entry of a `proxyMap`, isn't tracked until a later run reads it.
 - A write through a setter counts as a write of that property too, so effects can run twice. Use `batch` to run them once.
 
 #### Errors in an effect

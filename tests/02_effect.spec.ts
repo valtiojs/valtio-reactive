@@ -615,6 +615,28 @@ describe('unstable_trackReads', () => {
     expect(results).toEqual([0]);
   });
 
+  it('should keep no listener if the enhancer throws for one', () => {
+    let subscribedProxies: ReadonlySet<object> | undefined;
+    const failToListen: Enhancer = (blocks, globalState) => {
+      ({ subscribedProxies } = globalState);
+      return {
+        ...blocks,
+        addListener: () => {
+          throw new Error('no listener');
+        },
+      };
+    };
+    const state = proxy({ count: 0 });
+    const failing = proxy({ count: 0 }, { unstable_enhancers: [failToListen] });
+    expect(() =>
+      effect(() => {
+        void state.count;
+        void failing.count;
+      }),
+    ).toThrow('no listener');
+    expect(subscribedProxies!.has(state)).toBe(false);
+  });
+
   it('should call a block with its building blocks as `this`', () => {
     const onChange = vi.fn();
     const reportChanges: Enhancer = (blocks) => ({

@@ -6,12 +6,17 @@ import {
   type Unstable_Enhancer as Enhancer,
 } from 'valtio';
 import {
+  proxyMap as valtioProxyMap,
+  proxySet as valtioProxySet,
+} from 'valtio/utils';
+import {
   batch,
   computed,
   effect,
   proxy,
   proxyMap,
   proxySet,
+  unstable_trackReads as trackReads,
 } from 'valtio-reactive';
 
 const collect = <T>(fn: () => T) => {
@@ -242,6 +247,63 @@ describe('what an effect tracks', () => {
     delete state.count;
     expect(results).toEqual([2]);
     expect(state).toEqual({});
+  });
+});
+
+describe('unstable_trackReads', () => {
+  const setup = (isFirst: boolean) => {
+    const recordChanges = vi.fn();
+    const recorder: Enhancer = (blocks) => ({
+      ...blocks,
+      handler: {
+        ...blocks.handler,
+        get: (target, key, receiver) =>
+          (blocks.handler.get || Reflect.get)(target, key, receiver),
+      },
+      notifyUpdate: (buildingBlocks, proxyState, keys) => {
+        recordChanges(keys);
+        blocks.notifyUpdate(buildingBlocks, proxyState, keys);
+      },
+    });
+    const unstable_enhancers = isFirst
+      ? [trackReads, recorder]
+      : [recorder, trackReads];
+    return { options: { unstable_enhancers }, recordChanges };
+  };
+
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])('should work %s another enhancer', (_, isFirst) => {
+    const { options, recordChanges } = setup(isFirst);
+    const state = valtioProxy({ user: { name: 'Ann' }, other: 0 }, options);
+    const { results } = collect(() => state.user.name);
+    state.other++;
+    state.user = { name: 'Bob' };
+    state.user.name = 'Cat';
+    expect(results).toEqual(['Ann', 'Bob', 'Cat']);
+    expect(recordChanges).toHaveBeenCalledWith(['other']);
+    expect(recordChanges).toHaveBeenCalledWith(['name']);
+  });
+
+  it('should track a proxyMap and a proxySet that an effect created with it', () => {
+    const { options } = setup(true);
+    const state = valtioProxy<{
+      map?: Map<string, number>;
+      set?: Set<string>;
+    }>({}, options);
+    const { results } = collect(() => {
+      state.map ??= valtioProxyMap(null, options);
+      state.set ??= valtioProxySet(null, options);
+      return [snapshot(state.map).size, snapshot(state.set).size];
+    });
+    state.map!.set('a', 1);
+    state.set!.add('a');
+    expect(results).toEqual([
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ]);
   });
 });
 
@@ -624,6 +686,17 @@ describe('warnings for state that is not tracked', () => {
     expect(console.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('already has a proxy from valtio'),
     );
+  });
+
+  it('should not warn if the object has a proxy with unstable_trackReads', () => {
+    const replaceHandler: Enhancer = (blocks) => ({
+      ...blocks,
+      handler: { ...blocks.handler },
+    });
+    const obj = { count: 0 };
+    valtioProxy(obj, { unstable_enhancers: [replaceHandler, trackReads] });
+    proxy(obj);
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it('should not warn for tracked state', () => {

@@ -5,8 +5,8 @@ import { watch } from './core.js';
  * Returns a function that stops it and calls `cleanup`.
  *
  * It tracks only the state created with `proxy`, `proxyMap` and `proxySet` from
- * `valtio-reactive`. Its own writes don't run it again, unless they change a
- * computed value that it read.
+ * `valtio-reactive`, or with `unstable_trackReads`. Its own writes don't run it
+ * again, unless they change a computed value that it read.
  *
  * It throws if the first run does. An error in a later run is reported as one in
  * a callback of `subscribe` is.

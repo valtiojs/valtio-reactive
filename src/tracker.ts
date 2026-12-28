@@ -1,4 +1,4 @@
-import type { Unstable_Enhancer as Enhancer } from 'valtio/vanilla';
+import type { Unstable_BuildingBlocks as BuildingBlocks } from 'valtio/vanilla';
 
 import { ownKeysKey, proxyStates, targetStates } from './internals.js';
 
@@ -47,16 +47,26 @@ const recordPresence = (target: object, key: Key) => {
 const getStoredValue = (target: object, key: Key): unknown =>
   Reflect.getOwnPropertyDescriptor(target, key)?.value;
 
-export const discardReads = (proxyObject: object) => {
-  currentReads?.delete(proxyObject);
-};
-
-const trackingHandlers = new WeakSet<object>();
+// On the building blocks, which other enhancers copy.
+const trackedKey = Symbol();
 
 export const isTracked = (proxyObject: object): boolean =>
-  trackingHandlers.has(proxyStates.get(proxyObject)!.buildingBlocks.handler);
+  trackedKey in proxyStates.get(proxyObject)!.buildingBlocks;
 
-export const trackReads: Enhancer = (blocks) => {
+/**
+ * An enhancer that makes `effect` and `computed` track the reads of a proxy.
+ * `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` include it. Use it
+ * to combine tracking with the enhancers of other libraries, and put it first,
+ * so that it sees what they return.
+ *
+ * @example
+ * import { proxy } from 'valtio';
+ * const state = proxy(
+ *   { count: 0 },
+ *   { unstable_enhancers: [unstable_trackReads, otherEnhancer] },
+ * );
+ */
+export function trackReads(blocks: BuildingBlocks): BuildingBlocks {
   const handler = {
     get: Reflect.get,
     has: Reflect.has,
@@ -82,7 +92,10 @@ export const trackReads: Enhancer = (blocks) => {
       return handler.getOwnPropertyDescriptor(target, key);
     },
     ownKeys(target) {
-      getValues(target)?.set(ownKeysKey, undefined);
+      // No key can be added to a collection that valtio is sealing.
+      if (Reflect.isExtensible(target)) {
+        getValues(target)?.set(ownKeysKey, undefined);
+      }
       return handler.ownKeys(target);
     },
     set(target, key, value, receiver) {
@@ -106,6 +119,10 @@ export const trackReads: Enhancer = (blocks) => {
       return handler.deleteProperty(target, key);
     },
   };
-  trackingHandlers.add(trackingHandler);
-  return { ...blocks, handler: trackingHandler };
-};
+  const trackingBlocks = {
+    ...blocks,
+    handler: trackingHandler,
+    [trackedKey]: true,
+  };
+  return trackingBlocks;
+}

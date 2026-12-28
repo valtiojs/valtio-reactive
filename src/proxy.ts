@@ -8,7 +8,7 @@ import {
   proxySet as valtioProxySet,
 } from 'valtio/vanilla/utils';
 
-import { discardReads, isTracked, trackReads } from './tracker.js';
+import { isTracked, trackReads } from './tracker.js';
 
 const withTracking = (options: ProxyOptions | undefined): ProxyOptions => ({
   // The first enhancer is the outermost, so it sees what the others return.
@@ -18,7 +18,7 @@ const withTracking = (options: ProxyOptions | undefined): ProxyOptions => ({
 /**
  * Creates a proxy as `proxy` from `valtio` does, with the same arguments, whose
  * reads `effect` and `computed` track. They don't track the proxies that
- * `valtio` creates.
+ * `valtio` creates without `unstable_trackReads`.
  *
  * An object that already has a proxy from `valtio` keeps it, so it isn't
  * tracked, and that warns in development.
@@ -34,17 +34,11 @@ export function proxy<T extends object>(target?: T, options?: ProxyOptions): T {
     !isTracked(isProxyObject(target) ? target! : proxyObject)
   ) {
     console.warn(
-      'The object already has a proxy from valtio, so effect() and computed() can miss its changes. Create it with proxy() from valtio-reactive instead.',
+      'The object already has a proxy from valtio, so effect() and computed() can miss its changes. Create it with proxy() from valtio-reactive or with unstable_trackReads instead.',
     );
   }
   return proxyObject;
 }
-
-// Creating a collection reads its keys, which isn't a read of the effect.
-const withoutReads = <T extends object>(collection: T): T => {
-  discardReads(collection);
-  return collection;
-};
 
 /**
  * Creates a `proxyMap` as `valtio/utils` does, with the same arguments, whose
@@ -58,7 +52,7 @@ export function proxyMap<K, V>(
   entries?: Iterable<[K, V]> | null,
   options?: ProxyOptions,
 ): ReturnType<typeof valtioProxyMap<K, V>> {
-  return withoutReads(valtioProxyMap(entries, withTracking(options)));
+  return valtioProxyMap(entries, withTracking(options));
 }
 
 /**
@@ -74,5 +68,5 @@ export function proxySet<T>(
   values?: Iterable<T> | null,
   options?: ProxyOptions,
 ): ReturnType<typeof valtioProxySet<T>> {
-  return withoutReads(valtioProxySet(values, withTracking(options)));
+  return valtioProxySet(values, withTracking(options));
 }

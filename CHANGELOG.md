@@ -5,12 +5,13 @@
 ### Added
 
 - `proxy`, `proxyMap` and `proxySet`, whose state `effect` and `computed` track
+- `unstable_trackReads`, the enhancer of these, to combine with the enhancers of other libraries
 - Track `Object.keys`, `Object.hasOwn` and the `in` operator
 
 ### Changed
 
 - **Breaking:** require valtio v3
-- **Breaking:** `effect` and `computed` no longer track state created with `proxy`, `proxyMap` or `proxySet` from `valtio`
+- **Breaking:** `effect` and `computed` no longer track state created with `proxy`, `proxyMap` or `proxySet` from `valtio`, unless it has `unstable_trackReads`
 - **Breaking:** ESM only
 - **Breaking:** an error in an effect or a computed property is no longer thrown from the write that triggered it, and `batch` throws it in an `AggregateError`
 - **Breaking:** what is written in an effect or a `subscribe` callback triggers effects and computed properties only after the callbacks that are running

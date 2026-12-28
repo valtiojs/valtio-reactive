@@ -6,8 +6,8 @@ import { proxy } from './proxy.js';
  * and are updated after each change of the state that they read.
  *
  * It tracks only the state created with `proxy`, `proxyMap` and `proxySet` from
- * `valtio-reactive`. It never stops updating, so use it for state that lives as
- * long as the app.
+ * `valtio-reactive`, or with `unstable_trackReads`. It never stops updating, so
+ * use it for state that lives as long as the app.
  *
  * It throws if a function does at first. A later error is reported as one in a
  * callback of `subscribe` is, and the property keeps its value.

@@ -1,5 +1,6 @@
 import type {
   Unstable_BuildingBlocks as BuildingBlocks,
+  Unstable_Enhancer as Enhancer,
   Unstable_GlobalState as GlobalState,
   Unstable_ProxyState as ProxyState,
 } from 'valtio/vanilla';
@@ -104,8 +105,9 @@ const bindTraps = (handler: ProxyHandler<object>): ProxyHandler<object> =>
 type Block = (...args: unknown[]) => unknown;
 
 // What another enhancer reads in its blocks isn't read by the effect.
-const pauseReads = (blocks: BuildingBlocks): BuildingBlocks =>
-  Object.fromEntries(
+const pauseReads = (blocks: BuildingBlocks): BuildingBlocks => ({
+  ...blocks,
+  ...Object.fromEntries(
     Object.entries(blocks).map(([name, block]) => [
       name,
       typeof block === 'function'
@@ -116,7 +118,8 @@ const pauseReads = (blocks: BuildingBlocks): BuildingBlocks =>
           }
         : block,
     ]),
-  ) as BuildingBlocks;
+  ),
+});
 
 // On the building blocks, which other enhancers copy.
 const trackedKey = Symbol();
@@ -180,17 +183,20 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
   });
   const trackingBlocks = {
     ...blocks,
-    // Valtio freezes its own blocks, so others have those of an enhancer.
-    ...(!Object.isFrozen(blocks) && pauseReads(blocks)),
     handler,
     [trackedKey]: true,
   };
   return Object.freeze(trackingBlocks);
 };
 
-// Most proxies have no other enhancer, so they share the result for the blocks
-// of valtio.
-const cache = new WeakMap<BuildingBlocks, BuildingBlocks>();
+let sharedBlocks: BuildingBlocks | undefined;
+
+// For a proxy without another enhancer. The blocks are always those of valtio, so
+// there is nothing to pause, and all these proxies share the result.
+export const trackReadsAlone: Enhancer = (blocks, state) => {
+  globalState = state;
+  return (sharedBlocks ||= addTracking(blocks));
+};
 
 /**
  * An enhancer that makes `effect` and `computed` track the reads of a proxy.
@@ -212,9 +218,5 @@ export function trackReads(
   state: GlobalState,
 ): BuildingBlocks {
   globalState = state;
-  let trackingBlocks = cache.get(blocks);
-  if (!trackingBlocks) {
-    cache.set(blocks, (trackingBlocks = addTracking(blocks)));
-  }
-  return trackingBlocks;
+  return addTracking(pauseReads(blocks));
 }

@@ -572,13 +572,14 @@ describe('unstable_trackReads', () => {
   });
 
   it('should track a snapshot if the enhancer reads the object for it', () => {
-    const readFirst: Enhancer = (blocks) => ({
-      ...blocks,
-      createSnapshot: (buildingBlocks, proxyState, version) => {
-        Reflect.get(proxyState.proxy, 'name');
-        return blocks.createSnapshot(buildingBlocks, proxyState, version);
-      },
-    });
+    const readFirst: Enhancer = (blocks) =>
+      Object.freeze({
+        ...blocks,
+        createSnapshot: (buildingBlocks, proxyState, version) => {
+          Reflect.get(proxyState.proxy, 'name');
+          return blocks.createSnapshot(buildingBlocks, proxyState, version);
+        },
+      });
     const state = valtioProxy<{ user: { name: string; age?: number } }>(
       { user: { name: 'Ann' } },
       { unstable_enhancers: [trackReads, readFirst] },

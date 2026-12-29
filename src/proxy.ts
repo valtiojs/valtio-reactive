@@ -8,12 +8,17 @@ import {
   proxySet as valtioProxySet,
 } from 'valtio/vanilla/utils';
 
-import { isTracked, trackReads } from './tracker.js';
+import { isTracked, trackReads, trackReadsAlone } from './tracker.js';
 
-const withTracking = (options: ProxyOptions | undefined): ProxyOptions => ({
-  // The first enhancer is the outermost, so it sees what the others return.
-  unstable_enhancers: [trackReads, ...(options?.unstable_enhancers || [])],
-});
+const withTracking = (options: ProxyOptions | undefined): ProxyOptions => {
+  const enhancers = options?.unstable_enhancers;
+  return {
+    unstable_enhancers: enhancers?.length
+      ? // The first enhancer is the outermost, so it sees what the others return.
+        [trackReads, ...enhancers]
+      : [trackReadsAlone],
+  };
+};
 
 /**
  * Creates a proxy as `proxy` from `valtio` does, with the same arguments, whose

@@ -1,14 +1,14 @@
 import {
-  isProxyObject,
   unstable_batchAsWrite as batchAsWrite,
   unstable_isRef as isRef,
+  type Unstable_ProxyState as ProxyState,
 } from 'valtio/vanilla';
 
-import { ownKeysKey, proxyStates } from './internals.js';
 import { createWatcher, enqueue, lastId, stopWatcher } from './queue.js';
 import {
   collectReads,
   getStoredChild,
+  globalState,
   onlyPresence,
   readToSeal,
   type Reads,
@@ -16,58 +16,59 @@ import {
 
 // Calls the listener at the write, before any subscription is delivered.
 const addListener = (
-  proxyObject: object,
+  proxyState: ProxyState,
   listener: () => void,
   keys?: (string | symbol)[],
 ): (() => void) => {
-  const proxyState = proxyStates.get(proxyObject)!;
   const { buildingBlocks } = proxyState;
   return buildingBlocks.addListener(buildingBlocks, proxyState, listener, keys);
 };
 
 const listenToReads = (
   reads: Reads,
-  listen: (proxyObject: object, keys?: (string | symbol)[]) => void,
+  listen: (proxyState: ProxyState, keys?: (string | symbol)[]) => void,
 ) => {
-  const wholeProxies = new Set<object>();
-  reads.forEach((values, proxyObject) => {
-    const { target } = proxyStates.get(proxyObject)!;
+  const wholeProxies = new Set<ProxyState>();
+  reads.forEach((values, proxyState) => {
+    const { ownKeysKey } = globalState;
     // Valtio seals a new collection. The keys of a sealed object can't change.
-    if (values.get(ownKeysKey) === readToSeal && Object.isSealed(target)) {
+    if (
+      values.get(ownKeysKey) === readToSeal &&
+      Object.isSealed(proxyState.target)
+    ) {
       values.delete(ownKeysKey);
       if (!values.size) {
-        reads.delete(proxyObject);
+        reads.delete(proxyState);
       }
     }
   });
-  reads.forEach((values, proxyObject) => {
+  reads.forEach((values, proxyState) => {
     if (values.size) {
-      listen(proxyObject, [...values.keys()]);
+      listen(proxyState, [...values.keys()]);
     }
-    const { target, children } = proxyStates.get(proxyObject)!;
     values.forEach((value, key) => {
       if (value === onlyPresence) {
         return;
       }
       // Nothing re-runs the effect to read a child that it wrote after reading.
-      const child = getStoredChild(target, key);
+      const child = getStoredChild(proxyState, key);
       // A nested object with no reads or writes under it is used whole.
       if (child && !reads.has(child)) {
         wholeProxies.add(child);
       }
       // Another enhancer or a getter can return a proxy that isn't a child.
-      const nested = value as object;
+      const nested = globalState.proxyStates.get(value as object);
       if (
-        isProxyObject(nested) &&
+        nested &&
         !reads.has(nested) &&
         // One that was marked with ref after a setter took it is still linked.
-        (!isRef(nested) || children.get(key)?.[0].proxy === nested)
+        (!isRef(nested.proxy) || proxyState.children.get(key)?.[0] === nested)
       ) {
         wholeProxies.add(nested);
       }
     });
   });
-  wholeProxies.forEach((proxyObject) => listen(proxyObject));
+  wholeProxies.forEach((proxyState) => listen(proxyState));
 };
 
 type Unwatch = () => void;
@@ -88,8 +89,8 @@ export const watch = (fn: () => void, isComputed = false): Unwatch => {
         }
       };
       try {
-        listenToReads(reads, (proxyObject, keys) => {
-          removeListeners.push(addListener(proxyObject, listener, keys));
+        listenToReads(reads, (proxyState, keys) => {
+          removeListeners.push(addListener(proxyState, listener, keys));
         });
       } finally {
         // Last, since forgetting a proxy and adding it again is slow in valtio.

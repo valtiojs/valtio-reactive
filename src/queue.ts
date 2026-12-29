@@ -1,4 +1,4 @@
-import { batchState } from './internals.js';
+import { globalState } from './tracker.js';
 
 export type Watcher = {
   id: number;
@@ -89,7 +89,7 @@ const pop = (): Watcher => {
 
 // In a subscription of its own, so that valtio reports each error by itself.
 const throwInDelivery = (error: unknown) => {
-  batchState.pending.add({
+  globalState.batch.pending.add({
     active: true,
     callback: () => {
       throw error;
@@ -141,8 +141,9 @@ export const enqueue = (watcher: Watcher) => {
       ? currentPass
       : currentPass + 1;
   push(watcher);
-  if (!flushing && !batchState.pending.has(flushSubscription)) {
+  const { batch } = globalState;
+  if (!flushing && !batch.pending.has(flushSubscription)) {
     // First, so that the other subscriptions see the new computed properties.
-    batchState.pending = new Set([flushSubscription, ...batchState.pending]);
+    batch.pending = new Set([flushSubscription, ...batch.pending]);
   }
 };

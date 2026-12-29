@@ -1,17 +1,17 @@
-import type { Unstable_BuildingBlocks as BuildingBlocks } from 'valtio/vanilla';
-
-import {
-  defaultBlocks,
-  ownKeysKey,
-  proxyStates,
-  targetStates,
-} from './internals.js';
+import type {
+  Unstable_BuildingBlocks as BuildingBlocks,
+  Unstable_GlobalState as GlobalState,
+  Unstable_ProxyState as ProxyState,
+} from 'valtio/vanilla';
 
 type Key = string | symbol;
 
+// Valtio gives it to each enhancer, so it is there once a proxy is tracked.
+export let globalState: GlobalState;
+
 // The keys read of each proxy, with their values except the child proxies, which
 // the effect can replace. One only written to has none.
-export type Reads = Map<object, Map<Key, unknown>>;
+export type Reads = Map<ProxyState, Map<Key, unknown>>;
 
 // The value of a key whose descriptor or presence was read, but not its value.
 export const onlyPresence = Symbol();
@@ -37,14 +37,14 @@ const ensureValues = (target: object): Map<Key, unknown> | undefined => {
   if (!currentReads) {
     return undefined;
   }
-  const proxyState = targetStates.get(target);
+  const proxyState = globalState.targetStates.get(target);
   // Creating a proxy writes to it, which isn't a write of the effect.
   if (!proxyState || proxyState.initializing) {
     return undefined;
   }
-  let values = currentReads.get(proxyState.proxy);
+  let values = currentReads.get(proxyState);
   if (!values) {
-    currentReads.set(proxyState.proxy, (values = new Map()));
+    currentReads.set(proxyState, (values = new Map()));
   }
   return values;
 };
@@ -56,25 +56,26 @@ const isAccessor = (target: object, key: Key): boolean => {
 
 // Valtio also has a child for what a setter took, which it may not have stored.
 export const getStoredChild = (
-  target: object,
+  { target, children }: ProxyState,
   key: Key,
-): object | undefined => {
-  const child = targetStates.get(target)!.children.get(key)?.[0].proxy;
+): ProxyState | undefined => {
+  const child = children.get(key)?.[0];
   return child && !isAccessor(target, key) ? child : undefined;
 };
 
 const recordValue = (target: object, key: Key, value: unknown) => {
-  // Without a value, the child that is there after the run is used.
-  ensureValues(target)?.set(
-    key,
-    value === getStoredChild(target, key) ? undefined : value,
-  );
+  const values = ensureValues(target);
+  if (values) {
+    const child = getStoredChild(globalState.targetStates.get(target)!, key);
+    // Without a value, the child that is there after the run is used.
+    values.set(key, value === child?.proxy ? undefined : value);
+  }
 };
 
 const recordPresence = (target: object, key: Key) => {
   const values = ensureValues(target);
   // Object.keys and a spread read each descriptor after the own keys.
-  if (values && !values.has(ownKeysKey) && !values.has(key)) {
+  if (values && !values.has(globalState.ownKeysKey) && !values.has(key)) {
     values.set(key, onlyPresence);
   }
 };
@@ -83,7 +84,7 @@ const recordOwnKeys = (target: object) => {
   const values = ensureValues(target);
   if (values) {
     const isSealing = !Object.isExtensible(target) && !Object.isSealed(target);
-    values.set(ownKeysKey, isSealing ? readToSeal : undefined);
+    values.set(globalState.ownKeysKey, isSealing ? readToSeal : undefined);
   }
 };
 
@@ -103,30 +104,26 @@ const bindTraps = (handler: ProxyHandler<object>): ProxyHandler<object> =>
 type Block = (...args: unknown[]) => unknown;
 
 // What another enhancer reads in its blocks isn't read by the effect.
-const pauseReads = (blocks: BuildingBlocks): Partial<BuildingBlocks> =>
+const pauseReads = (blocks: BuildingBlocks): BuildingBlocks =>
   Object.fromEntries(
-    Object.entries(defaultBlocks).flatMap(([name, defaultBlock]) => {
-      const block = blocks[name as keyof BuildingBlocks];
-      return name === 'handler' || block === defaultBlock
-        ? []
-        : [
-            [
-              name,
-              function (this: unknown, ...args: unknown[]) {
-                return collectReads(undefined, () =>
-                  (block as Block).apply(this, args),
-                );
-              },
-            ],
-          ];
-    }),
-  );
+    Object.entries(blocks).map(([name, block]) => [
+      name,
+      typeof block === 'function'
+        ? function (this: unknown, ...args: unknown[]) {
+            return collectReads(undefined, () =>
+              (block as Block).apply(this, args),
+            );
+          }
+        : block,
+    ]),
+  ) as BuildingBlocks;
 
 // On the building blocks, which other enhancers copy.
 const trackedKey = Symbol();
 
 export const isTracked = (proxyObject: object): boolean =>
-  trackedKey in proxyStates.get(proxyObject)!.buildingBlocks;
+  !!globalState &&
+  trackedKey in globalState.proxyStates.get(proxyObject)!.buildingBlocks;
 
 const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
   const traps = {
@@ -183,16 +180,17 @@ const addTracking = (blocks: BuildingBlocks): BuildingBlocks => {
   });
   const trackingBlocks = {
     ...blocks,
-    ...pauseReads(blocks),
+    // Valtio freezes its own blocks, so others have those of an enhancer.
+    ...(!Object.isFrozen(blocks) && pauseReads(blocks)),
     handler,
     [trackedKey]: true,
   };
-  return trackingBlocks;
+  return Object.freeze(trackingBlocks);
 };
 
-// Most proxies have no other enhancer, so they share it. An enhancer that changes
-// it would change them all.
-const trackedDefaultBlocks = Object.freeze(addTracking(defaultBlocks));
+// Most proxies have no other enhancer, so they share the result for the blocks
+// of valtio.
+const cache = new WeakMap<BuildingBlocks, BuildingBlocks>();
 
 /**
  * An enhancer that makes `effect` and `computed` track the reads of a proxy.
@@ -209,6 +207,14 @@ const trackedDefaultBlocks = Object.freeze(addTracking(defaultBlocks));
  *   { unstable_enhancers: [unstable_trackReads, otherEnhancer] },
  * );
  */
-export function trackReads(blocks: BuildingBlocks): BuildingBlocks {
-  return blocks === defaultBlocks ? trackedDefaultBlocks : addTracking(blocks);
+export function trackReads(
+  blocks: BuildingBlocks,
+  state: GlobalState,
+): BuildingBlocks {
+  globalState = state;
+  let trackingBlocks = cache.get(blocks);
+  if (!trackingBlocks) {
+    cache.set(blocks, (trackingBlocks = addTracking(blocks)));
+  }
+  return trackingBlocks;
 }

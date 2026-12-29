@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { proxy as valtioProxy, subscribe, useSnapshot } from 'valtio';
-import { batch, computed, proxy } from 'valtio-reactive';
+import { batch, computed, effect, proxy } from 'valtio-reactive';
 
 describe('computed', () => {
   it('should update when the state changes', () => {
@@ -41,25 +41,67 @@ describe('computed', () => {
     ]);
   });
 
-  it('should update before a subscriber of a proxy from valtio runs', () => {
-    const nested = valtioProxy({ count: 1 });
-    const other = valtioProxy({ count: 0 });
-    const state = proxy({ nested });
-    const seen: number[][] = [];
-    const listener = () => seen.push([nested.count, derived.double]);
-    subscribe(nested, listener);
-    subscribe(other, listener);
-    const derived = computed({ double: () => state.nested.count * 2 });
-    nested.count = 2;
+  it('should update before a subscriber of a proxy that is written first runs', () => {
+    const state = proxy({ count: 1 });
+    const other = proxy({ count: 0 });
+    const seen: number[] = [];
+    subscribe(other, () => seen.push(derived.double));
+    const derived = computed({ double: () => state.count * 2 });
     batch(() => {
       other.count++;
-      nested.count = 3;
+      state.count = 2;
     });
+    expect(seen).toEqual([4]);
+  });
+
+  it('should update before a subscriber runs if created after the write', () => {
+    const state = proxy({ count: 1 });
+    let derived = { double: 0 };
+    const seen: number[] = [];
+    subscribe(state, () => seen.push(derived.double));
+    batch(() => {
+      state.count = 2;
+      derived = computed({ double: () => state.count * 2 });
+      state.count = 3;
+    });
+    expect(seen).toEqual([6]);
+  });
+
+  it('should update before a subscriber runs for the write of another', () => {
+    const state = proxy({ count: 1 });
+    const result = proxy({ count: 0 });
+    const derived = computed({ double: () => state.count * 2 });
+    const seen: number[][] = [];
+    const dispose = effect(() => {
+      result.count = state.count;
+    });
+    subscribe(state, () => {
+      state.count = 3;
+    });
+    subscribe(result, () => seen.push([state.count, derived.double]));
+    state.count = 2;
     expect(seen).toEqual([
-      [2, 4],
       [3, 6],
       [3, 6],
     ]);
+    dispose();
+  });
+
+  it('should update before an effect runs for a proxy from valtio', () => {
+    const nested = valtioProxy({ count: 1 });
+    const state = proxy({ nested });
+    let derived = { double: 0 };
+    const seen: number[][] = [];
+    const dispose = effect(() => {
+      seen.push([state.nested.count, derived.double]);
+    });
+    derived = computed({ double: () => state.nested.count * 2 });
+    nested.count = 2;
+    expect(seen).toEqual([
+      [1, 0],
+      [2, 4],
+    ]);
+    dispose();
   });
 
   it('should stop updating if one of its functions throws at first', () => {

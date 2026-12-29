@@ -8,7 +8,6 @@ import { createWatcher, enqueue, lastId, stopWatcher } from './queue.js';
 import {
   collectReads,
   getStoredChild,
-  globalState,
   onlyPresence,
   readToSeal,
   type Reads,
@@ -30,24 +29,24 @@ const listenToReads = (
 ) => {
   const wholeProxies = new Set<ProxyState>();
   reads.forEach((values, proxyState) => {
-    const { ownKeysKey } = globalState;
     // Valtio seals a new collection. The keys of a sealed object can't change.
-    if (
-      values.get(ownKeysKey) === readToSeal &&
-      Object.isSealed(proxyState.target)
-    ) {
-      values.delete(ownKeysKey);
-      if (!values.size) {
-        reads.delete(proxyState);
-      }
+    if (Object.isSealed(proxyState.target)) {
+      values.forEach((value, key) => {
+        if (value === readToSeal) {
+          values.delete(key);
+          if (!values.size) {
+            reads.delete(proxyState);
+          }
+        }
+      });
     }
   });
   reads.forEach((values, proxyState) => {
     if (values.size) {
       listen(proxyState, [...values.keys()]);
     }
-    values.forEach((value, key) => {
-      if (value === onlyPresence) {
+    values.forEach((valueState, key) => {
+      if (valueState === onlyPresence || valueState === readToSeal) {
         return;
       }
       // Nothing re-runs the effect to read a child that it wrote after reading.
@@ -57,14 +56,14 @@ const listenToReads = (
         wholeProxies.add(child);
       }
       // Another enhancer or a getter can return a proxy that isn't a child.
-      const nested = globalState.proxyStates.get(value as object);
       if (
-        nested &&
-        !reads.has(nested) &&
+        valueState &&
+        !reads.has(valueState) &&
         // One that was marked with ref after a setter took it is still linked.
-        (!isRef(nested.proxy) || proxyState.children.get(key)?.[0] === nested)
+        (!isRef(valueState.proxy) ||
+          proxyState.children.get(key)?.[0] === valueState)
       ) {
-        wholeProxies.add(nested);
+        wholeProxies.add(valueState);
       }
     });
   });

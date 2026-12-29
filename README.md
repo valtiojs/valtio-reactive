@@ -194,7 +194,7 @@ console.log(derived.quadruple); // 20
 
 The returned object is itself a proxy, so you can use it with `effect`, `useSnapshot`, or any other `valtio` utility.
 
-Computed properties are updated when Valtio delivers a write. For a write in a `batch`, an effect or a `subscribe` callback, that is after the `batch` or the callbacks that are running, so until then they have their old values.
+Computed properties are updated when Valtio delivers a write. For a write in a `batch`, an effect or a `subscribe` callback, that is after the `batch` or the callbacks that are running, so until then they have their old values. They are updated before the callbacks of `subscribe` that the writes trigger. Only if the first write is to a proxy from `valtio` that isn't tracked, those can see the old values.
 
 <details>
 <summary> Note: Specific behavior <code>computed()</code> when mutating proxied array </summary>

@@ -1,4 +1,4 @@
-import { globalState } from './tracker.js';
+import { proxy, subscribe } from 'valtio/vanilla';
 
 export type Watcher = {
   id: number;
@@ -11,7 +11,7 @@ export type Watcher = {
 
 // A binary heap, so the first one is at the root.
 const queue: Watcher[] = [];
-let flushing = false;
+let scheduled = false;
 
 // A pass runs the effects by id. One that is queued after its turn waits for the
 // next pass, so that it runs once for all the effects before it.
@@ -89,16 +89,16 @@ const pop = (): Watcher => {
 
 // In a subscription of its own, so that valtio reports each error by itself.
 const throwInDelivery = (error: unknown) => {
-  globalState.batch.pending.add({
-    active: true,
-    callback: () => {
-      throw error;
-    },
+  const failure = proxy({ count: 0 });
+  const unsubscribe = subscribe(failure, () => {
+    unsubscribe();
+    throw error;
   });
+  failure.count++;
 };
 
 const flush = () => {
-  flushing = true;
+  scheduled = false;
   // Far more than a long chain or many effects take, so it is likely a loop.
   const maxRuns = 10_000 + watcherCount * 10;
   let runs = 0;
@@ -126,10 +126,18 @@ const flush = () => {
     );
   }
   currentPass = lastEffectId = 0;
-  flushing = false;
 };
 
-const flushSubscription = { active: true, callback: flush };
+// A write to it puts `flush` in line with the other callbacks of `subscribe`.
+const signal = proxy({ count: 0 });
+subscribe(signal, flush);
+
+export const scheduleFlush = () => {
+  if (!scheduled) {
+    scheduled = true;
+    signal.count++;
+  }
+};
 
 export const enqueue = (watcher: Watcher) => {
   if (watcher.queued) {
@@ -141,9 +149,6 @@ export const enqueue = (watcher: Watcher) => {
       ? currentPass
       : currentPass + 1;
   push(watcher);
-  const { batch } = globalState;
-  if (!flushing && !batch.pending.has(flushSubscription)) {
-    // First, so that the other subscriptions see the new computed properties.
-    batch.pending = new Set([flushSubscription, ...batch.pending]);
-  }
+  // For a write to a proxy from valtio, which isn't tracked.
+  scheduleFlush();
 };

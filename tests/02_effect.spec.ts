@@ -1053,6 +1053,24 @@ describe('when an effect runs', () => {
     expect(results).toEqual([0, 1]);
   });
 
+  it('should keep nothing for an error after it is reported', () => {
+    let subscribedProxies: ReadonlySet<object> | undefined;
+    const getGlobalState: Enhancer = (blocks, globalState) => {
+      ({ subscribedProxies } = globalState);
+      return blocks;
+    };
+    const state = proxy({ count: 0 }, { unstable_enhancers: [getGlobalState] });
+    const dispose = effect(() => {
+      if (state.count) {
+        throw new Error('failed');
+      }
+    });
+    const { size } = subscribedProxies!;
+    expect(() => batch(() => state.count++)).toThrow();
+    expect(subscribedProxies!.size).toBe(size);
+    dispose();
+  });
+
   it('should not run or keep its state after it is disposed while it runs', () => {
     let subscribedProxies: ReadonlySet<object> | undefined;
     const getGlobalState: Enhancer = (blocks, globalState) => {

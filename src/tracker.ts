@@ -188,10 +188,9 @@ const addTracking = (
   return Object.freeze<BuildingBlocks>({
     ...blocks,
     handler,
-    createProxy: (buildingBlocks, target) => {
-      const proxyObject = blocks.createProxy(buildingBlocks, target);
-      trackedProxies.add(proxyObject);
-      return proxyObject;
+    initializeProxy: (buildingBlocks, proxyState) => {
+      trackedProxies.add(proxyState.proxy);
+      blocks.initializeProxy(buildingBlocks, proxyState);
     },
     notifyUpdate: (buildingBlocks, proxyState, keys) => {
       // First, so that the callbacks of `subscribe` see the new computed properties.

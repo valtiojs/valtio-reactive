@@ -48,6 +48,7 @@ These aren't tracked:
 - A proxy created with `proxy` from `valtio` without `unstable_trackReads`. In development, an effect that reads no tracked state warns. If such a proxy is stored in tracked state, an effect that reads it runs for every change in it.
 - A proxy created with `unstable_deepProxy` without `unstable_trackReads`.
 - What an effect reads of a snapshot. With `snapshot(state.user)`, it re-runs for any change in `state.user`, unless it also reads or writes the properties of `state.user` itself. `snapshot(state)` tracks nothing.
+- The values in the result of `Object.getOwnPropertyDescriptors`. Read the properties instead.
 - A set returned by a method of a `proxySet`, such as `union`. Pass it to `proxySet` to track it.
 
 ---

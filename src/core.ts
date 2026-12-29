@@ -29,17 +29,15 @@ const listenToReads = (
 ) => {
   const wholeProxies = new Set<ProxyState>();
   reads.forEach((values, proxyState) => {
-    // Valtio seals a new collection. The keys of a sealed object can't change.
-    if (Object.isSealed(proxyState.target)) {
-      values.forEach((value, key) => {
-        if (value === readToSeal) {
-          values.delete(key);
-          if (!values.size) {
-            reads.delete(proxyState);
-          }
+    values.forEach((value, key) => {
+      // Valtio seals a new collection. The keys of a sealed object can't change.
+      if (value === readToSeal && Object.isSealed(proxyState.target)) {
+        values.delete(key);
+        if (!values.size) {
+          reads.delete(proxyState);
         }
-      });
-    }
+      }
+    });
   });
   reads.forEach((values, proxyState) => {
     if (values.size) {

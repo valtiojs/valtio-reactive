@@ -3,7 +3,9 @@ import { proxy } from './proxy.js';
 
 /**
  * Creates a proxy whose properties have the results of the functions in `obj`,
- * and are updated after each change of the state that they read.
+ * and are updated after each change of the state that they read. For a write in a
+ * `batch`, an effect or a callback of `subscribe`, that is after the `batch` or the
+ * callbacks that are running.
  *
  * It tracks only the state created with `proxy`, `proxyMap` and `proxySet` from
  * `valtio-reactive`, or with `unstable_trackReads`. It never stops updating, so

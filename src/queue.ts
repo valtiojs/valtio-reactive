@@ -1,4 +1,8 @@
-import { proxy, subscribe } from 'valtio/vanilla';
+import {
+  proxy,
+  subscribe,
+  type Unstable_Enhancer as Enhancer,
+} from 'valtio/vanilla';
 
 export type Watcher = {
   id: number;
@@ -11,7 +15,6 @@ export type Watcher = {
 
 // A binary heap, so the first one is at the root.
 const queue: Watcher[] = [];
-let scheduled = false;
 
 // A pass runs the effects by id. One that is queued after its turn waits for the
 // next pass, so that it runs once for all the effects before it.
@@ -87,18 +90,22 @@ const pop = (): Watcher => {
   return first;
 };
 
-// In a subscription of its own, so that valtio reports each error by itself.
-const throwInDelivery = (error: unknown) => {
-  const failure = proxy({ count: 0 });
-  const unsubscribe = subscribe(failure, () => {
-    unsubscribe();
-    throw error;
+// The result puts `callback` in line with the callbacks of `subscribe` that a write
+// triggers. It is the listener that `subscribe` adds to a proxy.
+const createSchedule = (callback: () => void): (() => void) => {
+  let schedule = () => {};
+  const keepListener: Enhancer = (blocks) => ({
+    ...blocks,
+    addListener: (_buildingBlocks, _proxyState, listener) => {
+      schedule = listener;
+      return () => {};
+    },
   });
-  failure.count++;
+  subscribe(proxy({}, { unstable_enhancers: [keepListener] }), callback);
+  return schedule;
 };
 
 const flush = () => {
-  scheduled = false;
   // Far more than a long chain or many effects take, so it is likely a loop.
   const maxRuns = 10_000 + watcherCount * 10;
   let runs = 0;
@@ -115,29 +122,23 @@ const flush = () => {
     try {
       watcher.run();
     } catch (error) {
-      throwInDelivery(error);
+      // In a callback of its own, so that valtio reports each error by itself.
+      createSchedule(() => {
+        throw error;
+      })();
     }
   }
   if (runs > maxRuns) {
-    throwInDelivery(
-      new Error(
+    createSchedule(() => {
+      throw new Error(
         'Effects or computed properties keep running each other. Check for ones that change what each other reads.',
-      ),
-    );
+      );
+    })();
   }
   currentPass = lastEffectId = 0;
 };
 
-// A write to it puts `flush` in line with the other callbacks of `subscribe`.
-const signal = proxy({ count: 0 });
-subscribe(signal, flush);
-
-export const scheduleFlush = () => {
-  if (!scheduled) {
-    scheduled = true;
-    signal.count++;
-  }
-};
+export const scheduleFlush = createSchedule(flush);
 
 export const enqueue = (watcher: Watcher) => {
   if (watcher.queued) {

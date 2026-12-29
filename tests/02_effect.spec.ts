@@ -638,6 +638,26 @@ describe('unstable_trackReads', () => {
     expect(subscribedProxies!.has(state)).toBe(false);
   });
 
+  it('should run once if the enhancer notifies outside the write', () => {
+    const notifications: (() => void)[] = [];
+    const deferNotifyUpdate: Enhancer = (blocks) => ({
+      ...blocks,
+      notifyUpdate: (...args) => {
+        notifications.push(() => blocks.notifyUpdate(...args));
+      },
+    });
+    const state = proxy(
+      { count: 0 },
+      { unstable_enhancers: [deferNotifyUpdate] },
+    );
+    const { results } = collect(() => state.count);
+    state.count++;
+    notifications.forEach((notify) => notify());
+    expect(results).toEqual([0]);
+    batch(() => {});
+    expect(results).toEqual([0, 1]);
+  });
+
   it('should call a block with its building blocks as `this`', () => {
     const onChange = vi.fn();
     const reportChanges: Enhancer = (blocks) => ({
@@ -1141,6 +1161,14 @@ describe('warnings for state that is not tracked', () => {
     });
     const obj = { count: 0 };
     valtioProxy(obj, { unstable_enhancers: [replaceHandler, trackReads] });
+    proxy(obj);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('should not warn if a proxy that failed to be created is created again', () => {
+    const obj: { nested: object } = { nested: snapshot(proxy({ count: 0 })) };
+    expect(() => proxy(obj)).toThrow('Cannot assign a Valtio snapshot');
+    obj.nested = { count: 0 };
     proxy(obj);
     expect(console.warn).not.toHaveBeenCalled();
   });

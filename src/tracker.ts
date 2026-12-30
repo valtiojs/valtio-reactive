@@ -1,6 +1,5 @@
 import type {
   Unstable_BuildingBlocks as BuildingBlocks,
-  Unstable_Enhancer as Enhancer,
   Unstable_GlobalState as GlobalState,
   Unstable_ProxyState as ProxyState,
 } from 'valtio/vanilla';
@@ -200,12 +199,8 @@ const addTracking = (
   });
 };
 
-let sharedBlocks: BuildingBlocks | undefined;
-
-// For a proxy without another enhancer. The blocks are always those of valtio, so
-// there is nothing to pause, and all these proxies share the result.
-export const trackReadsAlone: Enhancer = (blocks, state) =>
-  (sharedBlocks ||= addTracking(blocks, state));
+// Valtio runs the enhancers for each `proxy` call, mostly with its own blocks.
+const cache = new WeakMap<BuildingBlocks, BuildingBlocks>();
 
 /**
  * An enhancer that makes `effect` and `computed` track the reads of a proxy.
@@ -226,5 +221,12 @@ export function trackReads(
   blocks: BuildingBlocks,
   state: GlobalState,
 ): BuildingBlocks {
-  return addTracking(pauseReads(blocks), state);
+  let trackingBlocks = cache.get(blocks);
+  if (!trackingBlocks) {
+    cache.set(
+      blocks,
+      (trackingBlocks = addTracking(pauseReads(blocks), state)),
+    );
+  }
+  return trackingBlocks;
 }

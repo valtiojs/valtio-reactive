@@ -28,7 +28,7 @@ The version to install depends on your version of Valtio:
 
 This README is for 0.3, which is ESM only as Valtio v3 is. For 0.2, see [its README](https://github.com/valtiojs/valtio-reactive/blob/v0.2.1/README.md).
 
-To move from 0.2 to 0.3, import `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` instead of `valtio` and `valtio/utils`, for the state that `effect` and `computed` read. See the [change log](./CHANGELOG.md) for the other changes.
+To move from 0.2 to 0.3, import `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` instead of `valtio` and `valtio/utils`, for the state that `effect` and `computed` read. See the [release notes](https://github.com/valtiojs/valtio-reactive/releases/tag/v0.3.0) for the other changes.
 
 ## API
 

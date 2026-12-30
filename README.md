@@ -34,7 +34,7 @@ To move from 0.2 to 0.3, import `proxy`, `proxyMap` and `proxySet` from `valtio-
 
 ### `proxy(obj)`, `proxyMap(entries)`, `proxySet(values)`
 
-`effect` and `computed` track only the state created with `proxy`, `proxyMap` and `proxySet` from `valtio-reactive`, or with [`unstable_trackReads`](#unstable_trackreads). These functions take the same arguments as those of `valtio`, and return proxies that work the same way with `useSnapshot`, `subscribe`, `snapshot` and Valtio's other functions.
+`effect` and `computed` track only the state created with `proxy`, `proxyMap` and `proxySet` from `valtio-reactive`, or with [`unstable_reactiveEnhancer`](#unstable_reactiveenhancer). These functions take the same arguments as those of `valtio`, and return proxies that work the same way with `useSnapshot`, `subscribe`, `snapshot` and Valtio's other functions.
 
 ```ts
 import { effect, proxy } from 'valtio-reactive';
@@ -45,25 +45,27 @@ effect(() => console.log(state.count));
 
 These aren't tracked:
 
-- A proxy created with `proxy` from `valtio` without `unstable_trackReads`. In development, an effect that reads no tracked state warns. If such a proxy is stored in tracked state, an effect that reads it runs for every change in it.
-- A proxy created with `unstable_deepProxy` without `unstable_trackReads`.
+- A proxy created with `proxy` from `valtio` without `unstable_reactiveEnhancer`. In development, an effect that reads no tracked state warns. If such a proxy is stored in tracked state, an effect that reads it runs for every change in it.
+- A proxy created with `unstable_deepProxy` without `unstable_reactiveEnhancer`.
 - What an effect reads of a snapshot. With `snapshot(state.user)`, it re-runs for any change in `state.user`, unless it also reads or writes the properties of `state.user` itself. `snapshot(state)` tracks nothing.
 - The values in the result of `Object.getOwnPropertyDescriptors`. Read the properties instead.
 - A set returned by a method of a `proxySet`, such as `union`. Pass it to `proxySet` to track it.
 
 ---
 
-### `unstable_trackReads`
+### `unstable_reactiveEnhancer`
 
 The enhancer that makes `effect` and `computed` track the reads of a proxy. Use it to combine valtio-reactive with other libraries that have enhancers. Pass it with theirs to the functions of `valtio`:
 
 ```ts
 import { proxy } from 'valtio';
 import { proxyMap } from 'valtio/utils';
-import { effect, unstable_trackReads } from 'valtio-reactive';
+import { effect, unstable_reactiveEnhancer } from 'valtio-reactive';
 import { otherEnhancer } from 'other-library';
 
-const options = { unstable_enhancers: [unstable_trackReads, otherEnhancer] };
+const options = {
+  unstable_enhancers: [unstable_reactiveEnhancer, otherEnhancer],
+};
 const state = proxy({ count: 0 }, options);
 const map = proxyMap([['key', 'value']], options);
 
@@ -72,7 +74,7 @@ effect(() => console.log(state.count, map.get('key')));
 
 - Put it first, so that it sees what the other enhancers return, and what their building blocks read isn't tracked as read by the effect. In another order, an effect can miss changes or run too often.
 - An object keeps the enhancers of its first proxy. A plain object that is assigned to a proxy later gets those of that proxy.
-- `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` take `unstable_enhancers` too, and put `unstable_trackReads` before them.
+- `proxy`, `proxyMap` and `proxySet` from `valtio-reactive` take `unstable_enhancers` too, and put `unstable_reactiveEnhancer` before them.
 
 Like Valtio's enhancers, it is unstable, so it can change in any release.
 

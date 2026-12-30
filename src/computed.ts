@@ -8,8 +8,8 @@ import { proxy } from './proxy.js';
  * callbacks that are running.
  *
  * It tracks only the state created with `proxy`, `proxyMap` and `proxySet` from
- * `valtio-reactive`, or with `unstable_trackReads`. It never stops updating, so
- * use it for state that lives as long as the app.
+ * `valtio-reactive`, or with `unstable_reactiveEnhancer`. It never stops
+ * updating, so use it for state that lives as long as the app.
  *
  * A function can't return a snapshot of an object or an array, unless it is
  * marked with `ref`. Return a copy of it instead.

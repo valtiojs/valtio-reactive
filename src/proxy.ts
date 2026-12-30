@@ -8,17 +8,20 @@ import {
   proxySet as valtioProxySet,
 } from 'valtio/vanilla/utils';
 
-import { isTracked, trackReads } from './tracker.js';
+import { isTracked, reactiveEnhancer } from './tracker.js';
 
 const withTracking = (options: ProxyOptions | undefined): ProxyOptions => ({
   // The first enhancer is the outermost, so it sees what the others return.
-  unstable_enhancers: [trackReads, ...(options?.unstable_enhancers || [])],
+  unstable_enhancers: [
+    reactiveEnhancer,
+    ...(options?.unstable_enhancers || []),
+  ],
 });
 
 /**
  * Creates a proxy as `proxy` from `valtio` does, with the same arguments, whose
  * reads `effect` and `computed` track. They don't track the proxies that
- * `valtio` creates without `unstable_trackReads`.
+ * `valtio` creates without `unstable_reactiveEnhancer`.
  *
  * An object that already has a proxy from `valtio` keeps it, so it isn't
  * tracked, and that warns in development.
@@ -34,7 +37,7 @@ export function proxy<T extends object>(target?: T, options?: ProxyOptions): T {
     !isTracked(isProxyObject(target) ? target! : proxyObject)
   ) {
     console.warn(
-      'The object already has a proxy from valtio, so effect() and computed() can miss its changes. Create it with proxy() from valtio-reactive or with unstable_trackReads instead.',
+      'The object already has a proxy from valtio, so effect() and computed() can miss its changes. Create it with proxy() from valtio-reactive or with unstable_reactiveEnhancer instead.',
     );
   }
   return proxyObject;

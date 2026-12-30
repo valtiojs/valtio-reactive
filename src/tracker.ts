@@ -214,14 +214,14 @@ const cache = new WeakMap<BuildingBlocks, BuildingBlocks>();
  *
  * @example
  * import { proxy } from 'valtio';
- * import { unstable_trackReads } from 'valtio-reactive';
+ * import { unstable_reactiveEnhancer } from 'valtio-reactive';
  *
  * const state = proxy(
  *   { count: 0 },
- *   { unstable_enhancers: [unstable_trackReads, otherEnhancer] },
+ *   { unstable_enhancers: [unstable_reactiveEnhancer, otherEnhancer] },
  * );
  */
-export function trackReads(
+export function reactiveEnhancer(
   blocks: BuildingBlocks,
   state: GlobalState,
 ): BuildingBlocks {

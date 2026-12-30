@@ -16,7 +16,7 @@ import {
   proxy,
   proxyMap,
   proxySet,
-  unstable_trackReads as trackReads,
+  unstable_reactiveEnhancer as reactiveEnhancer,
 } from 'valtio-reactive';
 
 const collect = <T>(fn: () => T) => {
@@ -448,7 +448,7 @@ describe('what an effect tracks', () => {
   });
 });
 
-describe('unstable_trackReads', () => {
+describe('unstable_reactiveEnhancer', () => {
   const setup = (isFirst: boolean) => {
     const recordChanges = vi.fn();
     const recorder: Enhancer = (blocks) => ({
@@ -464,8 +464,8 @@ describe('unstable_trackReads', () => {
       },
     });
     const unstable_enhancers = isFirst
-      ? [trackReads, recorder]
-      : [recorder, trackReads];
+      ? [reactiveEnhancer, recorder]
+      : [recorder, reactiveEnhancer];
     return { options: { unstable_enhancers }, recordChanges };
   };
 
@@ -511,7 +511,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, removeGet] },
+      { unstable_enhancers: [reactiveEnhancer, removeGet] },
     );
     const { results } = collect(() => state.count);
     state.count++;
@@ -540,7 +540,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, useClass] },
+      { unstable_enhancers: [reactiveEnhancer, useClass] },
     );
     const { results } = collect(() => state.count);
     state.count++;
@@ -556,7 +556,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, useFunction] },
+      { unstable_enhancers: [reactiveEnhancer, useFunction] },
     );
     const { results } = collect(() => state.count);
     state.count++;
@@ -575,7 +575,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, useGetter] },
+      { unstable_enhancers: [reactiveEnhancer, useGetter] },
     );
     const { results } = collect(() => state.count);
     state.count++;
@@ -593,7 +593,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 1, saved: 0, other: 0 },
-      { unstable_enhancers: [trackReads, readAll] },
+      { unstable_enhancers: [reactiveEnhancer, readAll] },
     );
     const fn = vi.fn(() => {
       state.saved = state.count;
@@ -616,7 +616,7 @@ describe('unstable_trackReads', () => {
       });
     const state = valtioProxy<{ user: { name: string; age?: number } }>(
       { user: { name: 'Ann' } },
-      { unstable_enhancers: [trackReads, readFirst] },
+      { unstable_enhancers: [reactiveEnhancer, readFirst] },
     );
     const { results } = collect(() => snapshot(state.user));
     state.user.age = 20;
@@ -704,7 +704,7 @@ describe('unstable_trackReads', () => {
     });
     const state = valtioProxy(
       { count: 0 },
-      { unstable_enhancers: [trackReads, reportChanges] },
+      { unstable_enhancers: [reactiveEnhancer, reportChanges] },
     );
     onChange.mockClear();
     state.count++;
@@ -720,10 +720,10 @@ describe('unstable_trackReads', () => {
       Object.assign(blocks, { canProxy: () => false });
     const state = proxy({ name: 'Ann' });
     expect(() =>
-      valtioProxy({}, { unstable_enhancers: [breakGet, trackReads] }),
+      valtioProxy({}, { unstable_enhancers: [breakGet, reactiveEnhancer] }),
     ).toThrow(TypeError);
     expect(() =>
-      valtioProxy({}, { unstable_enhancers: [breakBlocks, trackReads] }),
+      valtioProxy({}, { unstable_enhancers: [breakBlocks, reactiveEnhancer] }),
     ).toThrow(TypeError);
     expect(state.name).toBe('Ann');
   });
@@ -738,7 +738,7 @@ describe('unstable_trackReads', () => {
       },
     });
     // In this order, the enhancer reads through the traps that track.
-    const options = { unstable_enhancers: [readFirst, trackReads] };
+    const options = { unstable_enhancers: [readFirst, reactiveEnhancer] };
     const state = proxy<{ user?: { name: string } }>({});
     const { results } = collect(() => {
       state.user ??= valtioProxy({ name: 'Ann' }, options);
@@ -1188,13 +1188,15 @@ describe('warnings for state that is not tracked', () => {
     );
   });
 
-  it('should not warn if the object has a proxy with unstable_trackReads', () => {
+  it('should not warn if the object has a proxy with unstable_reactiveEnhancer', () => {
     const replaceHandler: Enhancer = (blocks) => ({
       ...blocks,
       handler: { ...blocks.handler },
     });
     const obj = { count: 0 };
-    valtioProxy(obj, { unstable_enhancers: [replaceHandler, trackReads] });
+    valtioProxy(obj, {
+      unstable_enhancers: [replaceHandler, reactiveEnhancer],
+    });
     proxy(obj);
     expect(console.warn).not.toHaveBeenCalled();
   });

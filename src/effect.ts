@@ -8,8 +8,8 @@ import { collectReads } from './tracker.js';
  * calls `cleanup`.
  *
  * It tracks only the state created with `proxy`, `proxyMap` and `proxySet` from
- * `valtio-reactive`, or with `unstable_trackReads`. Its own writes don't run it
- * again, unless they change a computed property that it read.
+ * `valtio-reactive`, or with `unstable_reactiveEnhancer`. Its own writes don't run
+ * it again, unless they change a computed property that it read.
  *
  * It throws if the first run does. An error in a later run is reported as one in
  * a callback of `subscribe` is.

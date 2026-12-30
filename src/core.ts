@@ -128,7 +128,7 @@ export const watch = (fn: () => void, isComputed = false): Unwatch => {
     lastId === watcher.id
   ) {
     console.warn(
-      'An effect or a computed property read no tracked state, so it will not run again. Read the properties of state created with proxy(), proxyMap() or proxySet() from valtio-reactive, or with unstable_trackReads.',
+      'An effect or a computed property read no tracked state, so it will not run again. Read the properties of state created with proxy(), proxyMap() or proxySet() from valtio-reactive, or with unstable_reactiveEnhancer.',
     );
   }
   return unwatch;

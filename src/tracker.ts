@@ -66,7 +66,10 @@ const bindTraps = (handler: ProxyHandler<object>): ProxyHandler<object> =>
 type Block = (...args: unknown[]) => unknown;
 
 // What another enhancer reads in its blocks isn't read by the effect.
-const pauseReads = (blocks: BuildingBlocks): BuildingBlocks => ({
+const pauseReads = ({
+  handler,
+  ...blocks
+}: BuildingBlocks): BuildingBlocks => ({
   ...blocks,
   ...Object.fromEntries(
     Object.entries(blocks).map(([name, block]) => [
@@ -80,6 +83,7 @@ const pauseReads = (blocks: BuildingBlocks): BuildingBlocks => ({
         : block,
     ]),
   ),
+  handler,
 });
 
 const trackedProxies = new WeakSet<object>();

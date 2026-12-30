@@ -549,6 +549,40 @@ describe('unstable_trackReads', () => {
     expect(defined).toEqual(['count', 'count']);
   });
 
+  it('should use a handler that is a function', () => {
+    const useFunction: Enhancer = (blocks) => ({
+      ...blocks,
+      handler: Object.assign(() => {}, blocks.handler),
+    });
+    const state = valtioProxy(
+      { count: 0 },
+      { unstable_enhancers: [trackReads, useFunction] },
+    );
+    const { results } = collect(() => state.count);
+    state.count++;
+    expect(results).toEqual([0, 1]);
+    expect(snapshot(state)).toEqual({ count: 1 });
+  });
+
+  it('should get the handler once', () => {
+    const getHandler = vi.fn();
+    const useGetter: Enhancer = (blocks) => ({
+      ...blocks,
+      get handler() {
+        getHandler();
+        return blocks.handler;
+      },
+    });
+    const state = valtioProxy(
+      { count: 0 },
+      { unstable_enhancers: [trackReads, useGetter] },
+    );
+    const { results } = collect(() => state.count);
+    state.count++;
+    expect(results).toEqual([0, 1]);
+    expect(getHandler).toHaveBeenCalledTimes(1);
+  });
+
   it('should not track what the enhancer reads after a write', () => {
     const readAll: Enhancer = (blocks) => ({
       ...blocks,

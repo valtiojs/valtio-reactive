@@ -1,142 +1,135 @@
 import {
-  getVersion,
-  subscribe,
-  unstable_getInternalStates,
-  unstable_replaceInternalFunction,
+  unstable_batchAsWrite as batchAsWrite,
+  unstable_isRef as isRef,
+  type Unstable_ProxyState as ProxyState,
 } from 'valtio/vanilla';
 
-const { proxyStateMap } = unstable_getInternalStates();
-const isProxy = (x: unknown): x is object => proxyStateMap.has(x as object);
+import { createWatcher, enqueue, lastId, stopWatcher } from './queue.js';
+import {
+  collectReads,
+  getStoredChild,
+  onlyPresence,
+  readToSeal,
+  type Reads,
+} from './tracker.js';
 
-const trappersForGet = new Set<
-  (target: object, p: string | symbol, receiver: unknown) => void
->();
-
-unstable_replaceInternalFunction(
-  'createHandler',
-  (createHandler) =>
-    (...args) => {
-      const handler = createHandler(...args);
-      const origGet =
-        handler.get ||
-        ((target, p, receiver) => Reflect.get(target, p, receiver));
-      handler.get = (target, p, receiver) => {
-        for (const trapper of trappersForGet) {
-          trapper(target, p, receiver);
-        }
-        return origGet(target, p, receiver);
-      };
-      return handler;
-    },
-);
-
-const callbackStack: Set<() => void>[] = [];
-
-const registerCallback = (callback: () => void) => {
-  if (callbackStack.length) {
-    callbackStack[callbackStack.length - 1]!.add(callback);
-  } else {
-    // invoke immediately
-    callback();
-  }
+// Calls the listener at the write, before any subscription is delivered.
+const addListener = (
+  proxyState: ProxyState,
+  listener: () => void,
+  keys?: (string | symbol)[],
+): (() => void) => {
+  const { buildingBlocks } = proxyState;
+  return buildingBlocks.addListener(buildingBlocks, proxyState, listener, keys);
 };
 
-export function batch<T>(fn: () => T): T {
-  const callbacks = new Set<() => void>();
-  callbackStack.push(callbacks);
-  try {
-    return fn();
-  } finally {
-    callbackStack.pop();
-    for (const callback of callbacks) {
-      callback();
+const listenToReads = (
+  reads: Reads,
+  listen: (proxyState: ProxyState, keys?: (string | symbol)[]) => void,
+) => {
+  const wholeProxies = new Set<ProxyState>();
+  reads.forEach((values, proxyState) => {
+    values.forEach((value, key) => {
+      // Valtio seals a new collection. The keys of a sealed object can't change.
+      if (value === readToSeal && Object.isSealed(proxyState.target)) {
+        values.delete(key);
+        if (!values.size) {
+          reads.delete(proxyState);
+        }
+      }
+    });
+  });
+  reads.forEach((values, proxyState) => {
+    if (values.size) {
+      listen(proxyState, [...values.keys()]);
     }
-    callbacks.clear();
-  }
-}
+    values.forEach((valueState, key) => {
+      if (valueState === onlyPresence || valueState === readToSeal) {
+        return;
+      }
+      // Nothing re-runs the effect to read a child that it wrote after reading.
+      const child = getStoredChild(proxyState, key);
+      // A nested object with no reads or writes under it is used whole.
+      if (child && !reads.has(child)) {
+        wholeProxies.add(child);
+      }
+      // Another enhancer or a getter can return a proxy that isn't a child.
+      if (
+        valueState &&
+        !reads.has(valueState) &&
+        // One that was marked with ref after a setter took it is still linked.
+        (!isRef(valueState.proxy) ||
+          proxyState.children.get(key)?.[0] === valueState)
+      ) {
+        wholeProxies.add(valueState);
+      }
+    });
+  });
+  wholeProxies.forEach((proxyState) => listen(proxyState));
+};
 
 type Unwatch = () => void;
 
-export function watch(fn: () => void): Unwatch {
-  type ProxyObject = object;
-  type Unsubscribe = () => void;
-  const subscriptions = new Map<ProxyObject, Unsubscribe>();
-  type PrevValue = [value: unknown, version: number | undefined];
-  type PrevValues = Map<string | symbol, PrevValue>;
-  const touchedKeys = new Map<ProxyObject, PrevValues>();
-
-  const isChanged = (p: ProxyObject, prev: PrevValues): boolean =>
-    Array.from(prev).some(([key, prevValue]) => {
-      const value: unknown = (p as never)[key];
-      const prevOfValue = touchedKeys.get(value as ProxyObject);
-      if (prevOfValue) {
-        return isChanged(value as ProxyObject, prevOfValue);
+export const watch = (fn: () => void, isComputed = false): Unwatch => {
+  let removeListeners: (() => void)[] = [];
+  let running = false;
+  // What an enhancer reads for a listener isn't read by an outer effect.
+  const listen = (reads: Reads) =>
+    collectReads(undefined, () => {
+      const removePrevListeners = removeListeners;
+      removeListeners = [];
+      // A new one each time, so that removing the previous one keeps it.
+      const listener = () => {
+        // The writes of `fn` don't run it again.
+        if (!running) {
+          enqueue(watcher);
+        }
+      };
+      try {
+        listenToReads(reads, (proxyState, keys) => {
+          removeListeners.push(addListener(proxyState, listener, keys));
+        });
+      } finally {
+        // Last, since forgetting a proxy and adding it again is slow in valtio.
+        removePrevListeners.forEach((removeListener) => removeListener());
       }
-      if (!Object.is(value, prevValue[0])) {
-        return true;
-      }
-      const version = getVersion(value);
-      const prevVersion = prevValue[1];
-      if (typeof version === 'number' && typeof prevVersion === 'number') {
-        return version !== prevVersion;
-      }
-      return false;
     });
-
-  const callback = () => {
-    if (Array.from(touchedKeys).some(([p, prev]) => isChanged(p, prev))) {
-      runFn();
-    }
-  };
-
-  const subscribeProxies = () => {
-    for (const [p, unsub] of subscriptions) {
-      if (!touchedKeys.has(p)) {
-        unsub();
-        subscriptions.delete(p);
-      }
-    }
-
-    for (const p of touchedKeys.keys()) {
-      if (!subscriptions.has(p)) {
-        const unsub = subscribe(p, () => registerCallback(callback), true);
-        subscriptions.set(p, unsub);
-      }
-    }
-  };
-
-  const runFn = () => {
-    touchedKeys.clear();
-    const trapper = (target: object, p: string | symbol, receiver: unknown) => {
-      if (!isProxy(receiver)) {
-        return;
-      }
-      let prev = touchedKeys.get(receiver);
-      if (!prev) {
-        prev = new Map();
-        touchedKeys.set(receiver, prev);
-      }
-      const v = Reflect.get(target, p, receiver);
-      prev.set(p, [v, getVersion(v)]);
-    };
-    trappersForGet.add(trapper);
-    try {
-      fn();
-    } finally {
-      trappersForGet.delete(trapper);
-      subscribeProxies();
-    }
-  };
-
-  runFn();
-
   const unwatch = () => {
-    for (const unsub of subscriptions.values()) {
-      unsub();
+    if (!watcher.stopped) {
+      stopWatcher(watcher);
+      listen(new Map());
     }
-    subscriptions.clear();
-    touchedKeys.clear();
   };
-
+  const run = () => {
+    const reads: Reads = new Map();
+    running = true;
+    try {
+      collectReads(reads, fn);
+    } finally {
+      running = false;
+      if (!watcher.stopped) {
+        listen(reads);
+      }
+    }
+  };
+  const watcher = createWatcher(run, isComputed);
+  // What the writes of `fn` trigger runs after the batch, when it listens.
+  batchAsWrite(() => {
+    try {
+      run();
+    } catch (error) {
+      unwatch();
+      throw error;
+    }
+  });
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    !removeListeners.length &&
+    lastId === watcher.id
+  ) {
+    console.warn(
+      'An effect or a computed property read no tracked state, so it will not run again. Read the properties of state created with proxy(), proxyMap() or proxySet() from valtio-reactive, or with unstable_reactiveEnhancer.',
+    );
+  }
   return unwatch;
-}
+};

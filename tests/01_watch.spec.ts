@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { proxy } from 'valtio';
-import { batch } from 'valtio-reactive';
+import { batch, proxy } from 'valtio-reactive';
 import { watch } from '../src/core.js';
 
 describe('watch', () => {

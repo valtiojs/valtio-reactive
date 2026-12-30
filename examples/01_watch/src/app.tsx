@@ -1,5 +1,5 @@
-import { proxy, useSnapshot } from 'valtio';
-import { effect } from 'valtio-reactive';
+import { useSnapshot } from 'valtio';
+import { effect, proxy } from 'valtio-reactive';
 
 const state = proxy({ count: 0 });
 
